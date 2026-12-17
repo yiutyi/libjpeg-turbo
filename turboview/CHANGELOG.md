@@ -1,5 +1,19 @@
 # Changelog
 
+## Unreleased
+
+- Release: `build.rs` embeds a Windows `VERSIONINFO` resource (ProductName/FileVersion/ProductVersion); CI now verifies the resource and rejects dynamic VC++/ICU imports, publishes a SHA256SUMS file, and creates a GitHub Release for `v*` tags.
+- Vendoring: `third-party/zed` is pruned from 84MB (4300+ files) to the 13 crates reachable from `gpui`/`gpui_windows` (6.4MB, 348 files); all local patches are recorded in `third-party/patches/` and described in `PATCHES.md`, with `scripts/verify-patches.sh` run by CI. `unrar_sys` is vendored under `third-party/unrar_sys` so the Linux→Windows cross-compile fix no longer lives in `~/.cargo/registry`.
+- Structure: `app.rs` (2095 lines) split into `app.rs` (state/loading/cache/prefetch), `actions.rs` (nav/zoom/fullscreen/theme/slideshow), `roi.rs` (ROI scheduling) and `input.rs` (file ops/mouse/drag/tree); pure geometry/policy logic moved to cross-platform `src/viewport.rs` and `src/limits.rs` with unit tests (35 total on host). Fixed ROI coverage tolerance on left/top edges.
+- Robustness: startup failures now write `logs/error.log` and show a native error dialog with the log path; default-viewer registration is asked once on first run (HKCU marker, skipped in `--smoke-test`); source images above 200 MP are rejected before allocation (JPEG and image-crate paths), and archive-entry decode/extraction is serialized.
+- Diagnostics: `logs/perf.log` records startup milestones (startup → dpi_aware → predecode_started → platform_ready → app_run_enter → window_created → first_frame → first_decode → smoke_ready → event_loop_exit); `--smoke-test` waits for the first rendered frame, writes `logs/smoke-ready.txt` and exits non-zero if no frame arrives in 20 s; `--version` writes `logs/version.txt`; `scripts/collect-logs.ps1` zips logs plus environment summary.
+- Build reproducibility: `scripts/build-turbojpeg.bat` now locates Visual Studio via `vswhere`/`vcvars64` instead of hardcoded paths; `build.rs` warns instead of panicking when the icon or `rc.exe` is missing, and supports `TURBOJPEG_LIB_DIR`.
+- Add GitHub Actions workflow (`turboview-windows.yml`) running fmt, clippy, unit tests, release build and portable packaging (excluding `.workbuddy`).
+- Security/robustness: cap archive entry extraction at 256 MB and listed image entries at 100k; skip archive entry names that are absolute, drive-prefixed or contain `..`.
+- Logging: panic hook and `TV_TRACE` startup probe now write to the `logs/` directory (`TURBOVIEW_LOG_DIR` overrides), plus `logs/app.log` / `logs/error.log` helpers.
+- Add archive unit tests (zip listing/extraction round-trip, unsafe names, size cap); total library tests 25.
+- Code structure: split `main.rs` (4090 lines) into `main.rs` (entry + state), `app.rs`, `decode.rs`, `icons.rs`, `sidebar.rs`, `view.rs`, `vpath.rs`; library modules are cfg-gated by platform so cross-platform tests can run on any host.
+- Docs: sync README version to 0.2.2, document build steps and correct keyboard shortcuts; fix compiler/clippy warnings.
 ## 0.2.2
 
 - True fullscreen via GPUI (title bar hidden, fills the physical display); ESC / F / top-right X all exit and restore the sidebar.

@@ -1,4 +1,4 @@
-# TurboView 0.2.0
+# TurboView 0.2.2
 
 TurboView is a Windows x64 image viewer built with Rust, GPUI and libjpeg-turbo.
 
@@ -35,11 +35,61 @@ The Windows x64 portable build statically links the MSVC C/C++ runtime and does 
 - Left / Right: previous / next image
 - Space: next image
 - B: show / hide the directory sidebar
-- F: toggle fast JPEG mode
-- Shift+F: toggle fullscreen
+- T: toggle light / dark theme
+- F: toggle fullscreen
+- Shift+F: toggle fast JPEG mode
 - 0: fit image to viewport
 - 1: original-size view
+- R: random image
+- S: toggle slideshow
+- Delete: move current image to the Recycle Bin
+- Ctrl+C / Ctrl+Shift+C: copy image / copy path
+- Ctrl+E: reveal in Explorer
+
+## Building from source
+
+Prerequisites (Windows x64):
+
+- Rust stable (edition 2024 requires Rust 1.85 or newer) with the `x86_64-pc-windows-msvc` target
+- Visual Studio Build Tools with the "Desktop development with C++" workload (MSVC + Windows SDK, provides `rc.exe`)
+- CMake, Ninja and NASM on `PATH`
+
+Steps (run from the libjpeg-turbo checkout root, the parent of `turboview/`):
+
+```bat
+turboview\scripts\build-turbojpeg.bat
+cd turboview
+cargo build --release
+```
+
+`build-turbojpeg.bat` locates Visual Studio through `vswhere` and builds `build-turbo\turbojpeg-static.lib`.
+The app is produced at `turboview\target\release\turboview.exe`.
+`build.rs` also accepts `TURBOJPEG_LIB_DIR` to point at a prebuilt `turbojpeg-static.lib` directory.
+It embeds the application icon and a `VERSIONINFO` resource (ProductName, FileVersion, ProductVersion) from `Cargo.toml`.
+Missing `assets\turboview.ico` or `rc.exe` only produce build warnings; the exe is built without the icon/version resource.
+
+Diagnostics and automation:
+
+- Logs live in `logs/` next to the exe (`app.log`, `error.log`, `panic.log`, `perf.log`, `tvtrace.log` when `TV_TRACE` is set); `TURBOVIEW_LOG_DIR` overrides the directory.
+- `turboview.exe --smoke-test` opens the window, waits for the first rendered frame (up to 20 s), writes `logs/smoke-ready.txt` with timing and exits; exit code is non-zero if startup/first frame fails.
+- `turboview.exe --version` writes the version to `logs/version.txt` (the GUI subsystem has no console).
+- `powershell -ExecutionPolicy Bypass -File scripts\collect-logs.ps1` packs the logs plus an environment summary into `TurboView-logs-<time>.zip` for bug reports.
+- Pushing a `v*` tag runs `.github/workflows/turboview-windows.yml`, which runs fmt/clippy/unit tests, audits the exe's version resource and DLL import table, runs the smoke test (informational on headless runners), uploads the portable ZIP plus `.sha256`, and publishes a GitHub Release.
+
+Vendored dependencies: `third-party/zed` contains only the 13 crates needed by `gpui`/`gpui_windows` (trimmed from the full editor checkout), and `third-party/unrar_sys` is a vendored patched copy. See `PATCHES.md` and `third-party/patches/`; `bash scripts/verify-patches.sh` (or `git apply -R --check third-party/patches/*.patch`) verifies the source still matches the recorded patches.
+
+## Project layout
+
+- `src/main.rs`: entry point, CLI flags (`--smoke-test`, `--version`), shared state types, constants
+- `src/app.rs`: viewer state machine (loading, cache, prefetch, directory-tree subscriptions)
+- `src/actions.rs`, `roi.rs`, `input.rs`: navigation/zoom/fullscreen/theme/slideshow actions, ROI scheduling, file/mouse/drag/tree input
+- `src/decode.rs`: unified decode entry, image-crate fallback, archive decode gate
+- `src/view.rs` / `sidebar.rs`: GPUI render implementation and sidebar rendering
+- `src/icons.rs` / `vpath.rs`: embedded SVG/logo rasterizers and archive virtual-path helpers
+- `src/viewport.rs`, `limits.rs`, `archive.rs`, `dirtree.rs`, `scheduler.rs`, `task.rs`, `logging.rs`: cross-platform library modules with unit tests (pure geometry/policy, decode pixel limit, archives, directory tree, scheduling, logging)
+- `src/turbo.rs`, `win32.rs`, `scanner.rs`: Windows-only SIMD decode, Win32 helpers, directory scanner
+- `third-party/zed`, `third-party/unrar_sys`, `third-party/patches`: trimmed vendored GPUI and UnRAR bindings plus recorded patches (`PATCHES.md`)
 
 ## Third-party notices
 
-This software is based in part on the work of the Independent JPEG Group. See `LIBJPEG-TURBO-LICENSE.md` and `README.ijg` for the applicable notices and license terms.
+This software is based in part on the work of the Independent JPEG Group. See the libjpeg-turbo `LICENSE.md` and `README.ijg` shipped in the repository root for the applicable notices and license terms.

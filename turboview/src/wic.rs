@@ -9,19 +9,19 @@
 use anyhow::{Context, Result, bail};
 use std::{os::windows::ffi::OsStrExt, path::Path};
 use windows::{
-    core::PCWSTR,
     Win32::{
         Foundation::GENERIC_ACCESS_RIGHTS,
         Graphics::Imaging::{
-            CLSID_WICImagingFactory, IWICImagingFactory, WICBitmapDitherTypeNone,
-            WICBitmapInterpolationModeFant, WICBitmapPaletteTypeCustom,
-            WICDecodeMetadataCacheOnDemand, GUID_WICPixelFormat32bppBGRA,
+            CLSID_WICImagingFactory, GUID_WICPixelFormat32bppBGRA, IWICImagingFactory,
+            WICBitmapDitherTypeNone, WICBitmapInterpolationModeFant, WICBitmapPaletteTypeCustom,
+            WICDecodeMetadataCacheOnDemand,
         },
         System::Com::{
-            CoCreateInstance, CoInitializeEx, CoUninitialize, CLSCTX_INPROC_SERVER,
-            COINIT_MULTITHREADED,
+            CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx,
+            CoUninitialize,
         },
     },
+    core::PCWSTR,
 };
 
 /// Decodes frame zero and scales it inside WIC before allocating the BGRA output.
@@ -60,7 +60,9 @@ pub fn decode_scaled(path: &Path, max_dim: u32) -> Result<(u32, u32, Vec<u8>)> {
     let (src_width, src_height) = unsafe {
         let mut width = 0;
         let mut height = 0;
-        frame.GetSize(&mut width, &mut height).context("read WIC frame size")?;
+        frame
+            .GetSize(&mut width, &mut height)
+            .context("read WIC frame size")?;
         (width, height)
     };
     if src_width == 0 || src_height == 0 {

@@ -154,7 +154,11 @@ impl DirTree {
                 } else {
                     node.image_count += count;
                 }
-                if node.first_image.as_ref().is_none_or(|f| first.as_ref() < f.as_ref()) {
+                if node
+                    .first_image
+                    .as_ref()
+                    .is_none_or(|f| first.as_ref() < f.as_ref())
+                {
                     node.first_image = Some(first.clone());
                 }
                 cur = node.parent;
@@ -192,10 +196,7 @@ impl DirTree {
             let start = images.partition_point(|p| p.as_ref() < path.as_ref());
             // 后代在有序列表里连续：起点不是本目录后代 ⇒ 整支为空，无需线性扫描。
             // 直接克隆调用方的 Arc：每条祖先链零路径分配。
-            self.nodes[c].first_image = images
-                .get(start)
-                .filter(|p| p.starts_with(&path))
-                .cloned();
+            self.nodes[c].first_image = images.get(start).filter(|p| p.starts_with(&path)).cloned();
             cur = self.nodes[c].parent;
         }
         self.dirty = true;
@@ -412,7 +413,10 @@ impl DirTree {
             // 只保留 0..=depth 位：更深的位是上一次 DFS 分支遗留的，必须清掉。
             // 深度到 62 已远超 Windows 路径上限，直接不再记连接线状态。
             let (prefix, child_bit) = if depth < 62 {
-                (last_flags & ((1u64 << (depth + 1)) - 1), 1u64 << (depth + 1))
+                (
+                    last_flags & ((1u64 << (depth + 1)) - 1),
+                    1u64 << (depth + 1),
+                )
             } else {
                 (last_flags, 0)
             };
@@ -512,7 +516,10 @@ mod tests {
             let other = b.lookup(path).unwrap();
             assert_eq!(
                 (a.nodes[id].image_count, a.nodes[id].first_image.as_deref()),
-                (b.nodes[other].image_count, b.nodes[other].first_image.as_deref())
+                (
+                    b.nodes[other].image_count,
+                    b.nodes[other].first_image.as_deref()
+                )
             );
         }
     }

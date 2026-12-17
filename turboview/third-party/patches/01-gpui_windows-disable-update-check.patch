@@ -1,0 +1,19 @@
+--- a/third-party/zed/crates/gpui_windows/src/direct_write.rs
++++ b/third-party/zed/crates/gpui_windows/src/direct_write.rs
+@@ -193,11 +193,15 @@
+             system_subpixel_rendering,
+         };
+ 
++        // TurboView: check_for_updates 传 false。
++        // 传 true 时 DirectWrite 每次进程启动都会校验/重建系统字体缓存，
++        // 实测吃掉 ~215ms（冷启动 460ms 里最大的一块）。看图器不需要
++        // 感知"刚安装的字体"，host 系统字体缓存由 Windows 自己维护。
+         let system_font_collection = unsafe {
+             let mut result = None;
+             components
+                 .factory
+-                .GetSystemFontCollection(true, &mut result, false)?;
++                .GetSystemFontCollection(false, &mut result, false)?;
+             result.context("Failed to get system font collection")?
+         };
+         let custom_font_set = unsafe { components.builder.CreateFontSet()? };

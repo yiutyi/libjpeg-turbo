@@ -1,0 +1,74 @@
+--- a/third-party/zed/crates/gpui_windows/src/window.rs
++++ b/third-party/zed/crates/gpui_windows/src/window.rs
+@@ -62,7 +62,7 @@
+     pub last_reported_capslock: Cell<Option<Capslock>>,
+     pub hovered: Cell<bool>,
+     pub last_visibility: Cell<Option<WindowVisibility>>,
+-    pub direct_manipulation: DirectManipulationHandler,
++    pub direct_manipulation: Option<DirectManipulationHandler>,
+ 
+     pub renderer: RefCell<DirectXRenderer>,
+     /// Set when the next `draw_window` call must be treated as a forced
+@@ -155,8 +155,17 @@
+         let fullscreen = None;
+         let initial_placement = None;
+ 
+-        let direct_manipulation = DirectManipulationHandler::new(hwnd, scale_factor)
+-            .context("initializing Direct Manipulation")?;
++        let direct_manipulation = match DirectManipulationHandler::new(hwnd, scale_factor) {
++            Ok(handler) => Some(handler),
++            Err(err) => {
++                // Direct Manipulation is unavailable in some environments
++                // (e.g. Wine, Windows Server Core, stripped touch stacks).
++                // Touchpad gestures degrade gracefully, but the window itself
++                // must still open.
++                log::warn!("Direct Manipulation unavailable: {err:?}");
++                None
++            }
++        };
+ 
+         Ok(Self {
+             origin: Cell::new(origin),
+--- a/third-party/zed/crates/gpui_windows/src/events.rs
++++ b/third-party/zed/crates/gpui_windows/src/events.rs
+@@ -888,9 +888,9 @@
+         self.state.scale_factor.set(new_scale_factor);
+         self.state.border_offset.update(handle).log_err();
+ 
+-        self.state
+-            .direct_manipulation
+-            .set_scale_factor(new_scale_factor);
++        if let Some(direct_manipulation) = &self.state.direct_manipulation {
++            direct_manipulation.set_scale_factor(new_scale_factor);
++        }
+ 
+         if is_maximized {
+             // Get the monitor and its work area at the new DPI
+@@ -1321,7 +1321,9 @@
+     }
+ 
+     fn handle_dm_pointer_hit_test(&self, wparam: WPARAM) -> Option<isize> {
+-        self.state.direct_manipulation.on_pointer_hit_test(wparam);
++        if let Some(direct_manipulation) = &self.state.direct_manipulation {
++            direct_manipulation.on_pointer_hit_test(wparam);
++        }
+         None
+     }
+ 
+@@ -1343,9 +1345,13 @@
+         };
+         let mut request_frame = self.state.callbacks.request_frame.take()?;
+ 
+-        self.state.direct_manipulation.update();
+-
+-        let events = self.state.direct_manipulation.drain_events();
++        let events = match &self.state.direct_manipulation {
++            Some(direct_manipulation) => {
++                direct_manipulation.update();
++                direct_manipulation.drain_events()
++            }
++            None => Vec::new(),
++        };
+         if !events.is_empty() {
+             if let Some(mut func) = self.state.callbacks.input.take() {
+                 for event in events {

@@ -11,8 +11,6 @@ default = []
 wic-decode = []
 
 [dependencies]
-gpui = { path = "third-party/zed/crates/gpui" }
-gpui_windows = { path = "third-party/zed/crates/gpui_windows" }
 anyhow = "1"
 memmap2 = "0.9"
 flume = "0.12"
@@ -40,6 +38,8 @@ sevenz-rust = { version = "0.6", default-features = false }
 unrar = "0.5"
 
 [target.'cfg(target_os = "windows")'.dependencies]
+gpui = { path = "third-party/zed/crates/gpui" }
+gpui_windows = { path = "third-party/zed/crates/gpui_windows" }
 windows = { version = "0.62.2", default-features = false, features = [
     "Win32_Foundation",
     "Win32_Graphics_Imaging",
@@ -72,3 +72,23 @@ zed-scap = { path = "third-party/scap" }
 
 [patch."https://github.com/proptest-rs/proptest"]
 proptest = { path = "third-party/proptest/proptest" }
+
+# 既有代码里的风格类 lint 明确降级为非阻断，保持 CI clippy -D warnings 可用。
+# 其余 clippy 告警仍然是硬门禁（见 .github/workflows/turboview-windows.yml）。
+[lints.clippy]
+collapsible_if = "allow"
+chunks_exact_to_as_chunks = "allow"
+upper_case_acronyms = "allow"
+redundant_closure = "allow"
+clone_on_copy = "allow"
+useless_conversion = "allow"
+manual_is_multiple_of = "allow"
+op_ref = "allow"
+manual_range_patterns = "allow"
+manual_c_str_literals = "allow"
+doc_lazy_continuation = "allow"
+single_match = "allow"
+
+# 交叉编译（Linux 主机 → Windows MSVC）所需补丁，见 third-party/patches/04-*.patch
+[patch.crates-io]
+unrar_sys = { path = "third-party/unrar_sys" }

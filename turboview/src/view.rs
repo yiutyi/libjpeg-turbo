@@ -1,0 +1,613 @@
+//! Render trait 实现：主界面布局、图片区、状态栏、About 浮层与全屏退出按钮。
+
+use super::*;
+use gpui::prelude::*;
+
+impl Render for ImageViewer {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // 首次渲染：抢占焦点（键盘事件才能派发到根节点）
+        if !self.focus_requested {
+            self.focus_requested = true;
+            window.focus(&self.focus_handle, cx);
+        }
+        // 首次渲染：加载初始图片
+        if !self.initial_load_started {
+            trace("first render");
+            logging::mark_first_frame();
+            self.initial_load_started = true;
+            // 冷启动预热帧已经上屏时不要再 goto 一次：重复走缓存命中会把
+            // 状态栏的"解码 xx ms"覆盖成"缓存命中"，看着像没解码一样
+            if !self.images.is_empty() && self.current.is_none() {
+                let index = self.index;
+                self.goto(index, cx);
+            }
+        }
+
+        let viewport = window.viewport_size();
+        // 记录视口物理尺寸：解码尺寸按它自适应（逻辑点 × DPI 缩放）
+        let sf = window.scale_factor();
+        self.viewport_px = (viewport.width.as_f32() * sf, viewport.height.as_f32() * sf);
+        // 自建调色板：Windows 上 gpui 内置外观切换为 no-op，故由 dark_mode 驱动
+        let colors = if self.dark_mode {
+            gpui::colors::Colors::dark()
+        } else {
+            gpui::colors::Colors::light()
+        };
+        let sb_w = if self.sidebar_visible {
+            px(SIDEBAR_WIDTH)
+        } else {
+            px(0.0)
+        };
+        let area_w = viewport.width - sb_w;
+        // 状态栏走普通文档流（根 = 纵向 flex：内容行 flex_1 + 状态栏 30px），
+        // 图片区高度 = 视口高 − 状态栏。以前用 absolute + bottom_0 定位状态栏，
+        // 在部分环境下整条不渲染，改为文档流后不再依赖视口数学。
+        let area_h = viewport.height - px(30.0);
+
+        // 计算图片显示几何（先算好再赋值，避免借用冲突）
+        // 注意：offset 以图片区（侧边栏右侧）为坐标系
+        let (img_w, img_h, img_offset, zoom_now) = match &self.current {
+            Some(image) => {
+                let zoom = if self.fit {
+                    viewport::fit_zoom(
+                        area_w.as_f32(),
+                        area_h.as_f32(),
+                        image.width as f32,
+                        image.height as f32,
+                    )
+                } else {
+                    self.zoom
+                };
+                let w = px(image.width as f32 * zoom);
+                let h = px(image.height as f32 * zoom);
+                // 适应窗口时始终在图片区内水平、垂直居中。
+                // 宽幅图、竖幅图和隐藏侧边栏的单图模式使用同一规则，
+                // 避免宽幅图片贴顶或因侧边栏状态不同而产生视觉偏移。
+                let offset = if self.fit {
+                    let (ox, oy) = viewport::fit_offset(
+                        area_w.as_f32(),
+                        area_h.as_f32(),
+                        f32::from(w),
+                        f32::from(h),
+                    );
+                    point(px(ox), px(oy))
+                } else {
+                    self.offset
+                };
+                (w, h, offset, zoom)
+            }
+            None => (px(0.0), px(0.0), point(px(0.0), px(0.0)), self.zoom),
+        };
+        // 新图刚落地（原图模式跨翻页）：按 1:1 重新居中。居中要用视口尺寸，
+        // set_image 拿不到，所以推迟到这一帧做。
+        let img_offset = if self.recenter && !self.fit {
+            self.recenter = false;
+            let (ox, oy) = viewport::recenter_offset(
+                area_w.as_f32(),
+                area_h.as_f32(),
+                f32::from(img_w),
+                f32::from(img_h),
+            );
+            let o = point(px(ox), px(oy));
+            self.offset = o;
+            o
+        } else {
+            img_offset
+        };
+        // fit 模式下 offset 由上面按视口算出，但此前没有回写 self.offset，
+        // 导致第一次滚轮缩放（以 self.offset 为锚点）会跳一下。这里统一回写。
+        if self.fit {
+            self.offset = img_offset;
+        }
+        self.effective_zoom = zoom_now;
+
+        // ROI 渐进重解码：接近 100% 且纹理是降采样版时，请求原始分辨率可见区域
+        self.maybe_request_roi(zoom_now, img_offset, area_w.as_f32(), area_h.as_f32(), cx);
+
+        // ---------- 图片区 ----------
+        // 普通 flex 子项（横向 flex 行内）：不再 absolute + 视口高度，
+        // 高度由内容行决定（= 视口高 − 状态栏），侧边栏隐藏时自动铺满
+        let mut image_area = div()
+            .id("image-area")
+            .flex_1()
+            .h_full()
+            .min_w_0()
+            .relative()
+            .overflow_hidden()
+            .flex()
+            .items_center()
+            .justify_center()
+            // 鼠标交互只挂图片区：侧边栏点击/滚轮不会干扰缩放平移
+            .on_mouse_down(MouseButton::Left, cx.listener(Self::on_mouse_down))
+            .on_mouse_down(MouseButton::Right, cx.listener(Self::on_mouse_down))
+            .on_mouse_move(cx.listener(Self::on_mouse_move))
+            .on_mouse_up(MouseButton::Left, cx.listener(Self::on_mouse_up))
+            .on_click(cx.listener(Self::on_image_click))
+            .on_scroll_wheel(cx.listener(Self::on_scroll_wheel));
+
+        if let Some(image) = &self.current {
+            image_area = image_area.child(
+                img(ImageSource::Render(image.render.clone()))
+                    .absolute()
+                    .left(img_offset.x)
+                    .top(img_offset.y)
+                    .w(img_w)
+                    .h(img_h)
+                    .object_fit(ObjectFit::Fill),
+            );
+            // ROI 覆盖层：1/1 原始分辨率区域，按源坐标系映射到屏幕，
+            // 与基础图恒几何对齐（平移缩放中也不会错位）
+            if let Some(roi) = &self.roi_overlay {
+                let (sw, _) =
+                    turbo::oriented_dims(image.orientation, image.src_width, image.src_height);
+                if sw > 0 {
+                    let s = zoom_now * image.width as f32 / sw as f32;
+                    image_area = image_area.child(
+                        img(ImageSource::Render(roi.render.clone()))
+                            .absolute()
+                            .left(img_offset.x + px(roi.rect.x as f32 * s))
+                            .top(img_offset.y + px(roi.rect.y as f32 * s))
+                            .w(px(roi.rect.w as f32 * s))
+                            .h(px(roi.rect.h as f32 * s))
+                            .object_fit(ObjectFit::Fill),
+                    );
+                }
+            }
+        } else if let Some(err) = &self.error {
+            image_area = image_area.child(
+                div()
+                    .text_base()
+                    .text_color(gpui::rgb(0xff6b6b))
+                    .child(format!("⚠ {}", err)),
+            );
+        } else {
+            image_area = image_area.child(div().text_base().text_color(colors.text).child(
+                if self.images.is_empty() {
+                    "把图片文件拖进窗口，或用命令行参数打开：turboview <图片路径>".to_string()
+                } else {
+                    "解码中…".to_string()
+                },
+            ));
+        }
+
+        // ---------- 状态栏：仅保留图标，不显示任何状态文字 ----------
+        let mut badges: Vec<AnyElement> = Vec::new();
+
+        // 状态栏只显示无文字图标；状态信息仍由主视图和侧栏承载。
+        // 压缩包浏览信息
+        if self.archive_info.is_some() {
+            badges.push(
+                div()
+                    .h(px(18.0))
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(px(4.0))
+                    .px_1()
+                    .text_xs()
+                    .text_color(colors.text)
+                    .child(
+                        img(ImageSource::Render(
+                            self.status_icons[self.dark_mode as usize][0].clone(),
+                        ))
+                        .w(px(15.0))
+                        .h(px(15.0))
+                        .flex_shrink_0(),
+                    )
+                    .into_any_element(),
+            );
+        }
+        // 随机模式开关：常驻显示（开/关都可见），点击即切换。
+        // 开启时用正常图标色，关闭时降到 disabled 色；无任何背景色块。
+        badges.push(
+            div()
+                .h(px(18.0))
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap(px(4.0))
+                .px_1()
+                .text_xs()
+                .rounded_sm()
+                .bg(if self.random_mode {
+                    colors.selected
+                } else {
+                    colors.container
+                })
+                .cursor_pointer()
+                .hover(|s| s.opacity(0.85))
+                .child(
+                    img(ImageSource::Render(
+                        self.status_icons[self.dark_mode as usize][1].clone(),
+                    ))
+                    .w(px(15.0))
+                    .h(px(15.0))
+                    .flex_shrink_0(),
+                )
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|this, _: &MouseDownEvent, _w, cx| {
+                        this.random_mode = !this.random_mode;
+                        this.history.clear();
+                        cx.notify();
+                    }),
+                )
+                .into_any_element(),
+        );
+        // 幻灯片开关：常驻显示（开/关都可见），点击即开/关播放
+        badges.push(
+            div()
+                .h(px(18.0))
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap(px(4.0))
+                .px_1()
+                .text_xs()
+                .rounded_sm()
+                .bg(if self.slideshow {
+                    colors.selected
+                } else {
+                    colors.container
+                })
+                .cursor_pointer()
+                .hover(|s| s.opacity(0.85))
+                .child(
+                    img(ImageSource::Render(
+                        self.status_icons[self.dark_mode as usize][2].clone(),
+                    ))
+                    .w(px(15.0))
+                    .h(px(15.0))
+                    .flex_shrink_0(),
+                )
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|this, _: &MouseDownEvent, _w, cx| {
+                        let on = !this.slideshow;
+                        this.set_slideshow(on, cx);
+                    }),
+                )
+                .into_any_element(),
+        );
+        // 原图开关：开 = 1:1 原始像素，关 = 适应窗口（默认关）。
+        // 与 `1` / `0` 键等价，给鼠标用户一个可点的入口。
+        badges.push(
+            div()
+                .id("toggle-original")
+                .h(px(18.0))
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap(px(4.0))
+                .px_1()
+                .text_xs()
+                .rounded_sm()
+                .bg(if self.original_view {
+                    colors.selected
+                } else {
+                    colors.container
+                })
+                .cursor_pointer()
+                .hover(|s| s.opacity(0.85))
+                .child(
+                    img(ImageSource::Render(
+                        self.status_icons[self.dark_mode as usize][3].clone(),
+                    ))
+                    .w(px(15.0))
+                    .h(px(15.0))
+                    .flex_shrink_0(),
+                )
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|this, _: &MouseDownEvent, w, cx| {
+                        let on = !this.original_view;
+                        this.set_original_view(on, w, cx);
+                    }),
+                )
+                .into_any_element(),
+        );
+        // 主题开关：与 T 键共用 toggle_theme。图标走启动时栅格化的位图，
+        // 不依赖这套 Windows 后端不保证支持的 svg() 元素。
+        badges.push(
+            div()
+                .id("toggle-theme")
+                .h(px(18.0))
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap(px(4.0))
+                .px_1()
+                .text_xs()
+                .text_color(colors.text)
+                .cursor_pointer()
+                .hover(|s| s.opacity(0.6))
+                .child(
+                    img(ImageSource::Render(
+                        self.theme_icons[self.dark_mode as usize].clone(),
+                    ))
+                    .w(px(12.0))
+                    .h(px(12.0))
+                    .flex_shrink_0(),
+                )
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|this, _: &MouseDownEvent, _w, cx| {
+                        this.toggle_theme(cx);
+                    }),
+                )
+                .into_any_element(),
+        );
+        // 全屏按钮：与 F 快捷键共用同一状态，ESC 也可退出。
+        badges.push(
+            div()
+                .id("toggle-fullscreen")
+                .h(px(22.0))
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap(px(4.0))
+                .px_1()
+                .text_xs()
+                .rounded_sm()
+                .bg(if self.fullscreen {
+                    colors.selected
+                } else {
+                    colors.container
+                })
+                .cursor_pointer()
+                .hover(|s| s.opacity(0.85))
+                .child(
+                    img(ImageSource::Render(
+                        self.status_icons[self.dark_mode as usize][4].clone(),
+                    ))
+                    .w(px(15.0))
+                    .h(px(15.0))
+                    .flex_shrink_0(),
+                )
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|this, _: &MouseDownEvent, w, cx| {
+                        this.toggle_fullscreen(w, cx);
+                    }),
+                )
+                .into_any_element(),
+        );
+
+        // 目录树开/关按钮始终留在状态栏最左侧，避免按钮随状态消失。
+        // B 键与按钮共用 toggle_sidebar，初始隐藏目录树时也能立即恢复。
+        let status_leading: Vec<AnyElement> = vec![
+            div()
+                .id("sidebar-toggle")
+                .h(px(22.0))
+                .px_1()
+                .flex_shrink_0()
+                .flex()
+                .flex_row()
+                .items_center()
+                .justify_center()
+                .gap(px(4.0))
+                .rounded_sm()
+                .text_color(if self.sidebar_visible {
+                    colors.text
+                } else {
+                    colors.disabled
+                })
+                .cursor_pointer()
+                .hover(|s| s.bg(colors.container).text_color(colors.text))
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|this, _: &MouseDownEvent, _w, cx| {
+                        this.toggle_sidebar(cx);
+                    }),
+                )
+                .child("◧")
+                .into_any_element(),
+        ];
+
+        let status_bar = div()
+            .id("status-bar")
+            .w_full()
+            .flex_shrink_0()
+            .h(px(30.0))
+            .bg(colors.container)
+            .border_t_1()
+            .border_color(colors.border)
+            .flex()
+            .flex_row()
+            .items_center()
+            .px_3()
+            .gap(px(10.0))
+            .text_xs()
+            .text_color(colors.text)
+            .children(status_leading.into_iter())
+            // 左侧：P 字 logo（品牌位图，彩色）；点击弹出 About
+            .child(
+                div()
+                    .id("about-toggle")
+                    .cursor_pointer()
+                    .rounded_sm()
+                    .hover(|s| s.opacity(0.75))
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|this, _: &MouseDownEvent, _w, cx| {
+                            this.about_visible = !this.about_visible;
+                            cx.notify();
+                        }),
+                    )
+                    .child(
+                        img(ImageSource::Render(self.logo.clone()))
+                            .w(px(17.0))
+                            .h(px(17.0))
+                            .flex_shrink_0(),
+                    ),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(px(6.0))
+                    .children(badges.into_iter()),
+            );
+
+        // ---------- 侧边栏 ----------
+        let sidebar = if self.sidebar_visible {
+            Some(self.render_sidebar(&colors, cx))
+        } else {
+            None
+        };
+
+        // ---------- 全屏右上角 X 关闭按钮 ----------
+        // 真全屏后无标题栏，需要一个可点击的退出入口；ESC/F 仍可用。
+        let close_btn = if self.fullscreen {
+            Some(
+                div()
+                    .id("fullscreen-close")
+                    .absolute()
+                    .top(px(12.0))
+                    .right(px(16.0))
+                    .w(px(34.0))
+                    .h(px(34.0))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded_md()
+                    .bg(colors.container)
+                    .cursor_pointer()
+                    .hover(|s| s.bg(colors.selected))
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|this, _: &MouseDownEvent, w, cx| {
+                            this.toggle_fullscreen(w, cx);
+                        }),
+                    )
+                    .child(
+                        img(ImageSource::Render(
+                            self.close_icons[self.dark_mode as usize].clone(),
+                        ))
+                        .w(px(18.0))
+                        .h(px(18.0)),
+                    ),
+            )
+        } else {
+            None
+        };
+
+        // ---------- About 浮层 ----------
+        let about_layer = if self.about_visible {
+            Some(
+                div()
+                    .id("about-layer")
+                    .absolute()
+                    .left(px(0.0))
+                    .top(px(0.0))
+                    .w(viewport.width)
+                    .h(viewport.height)
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .bg(gpui::rgba(0x00000066))
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|this, _: &MouseDownEvent, _w, cx| {
+                            this.about_visible = false;
+                            cx.notify();
+                        }),
+                    )
+                    .child(
+                        div()
+                            .id("about-card")
+                            .w(px(360.0))
+                            .flex()
+                            .flex_col()
+                            .gap(px(10.0))
+                            .px_4()
+                            .py_4()
+                            .rounded_md()
+                            .bg(colors.background)
+                            .border_1()
+                            .border_color(colors.border)
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(|_, _: &MouseDownEvent, _w, _cx| {
+                                    // 点卡片本体不关闭（阻止冒泡到遮罩）
+                                }),
+                            )
+                            .child(div().text_lg().text_color(colors.text).child("TurboView"))
+                            .child(
+                                div()
+                                    .text_sm()
+                                    .text_color(colors.disabled)
+                                    .child(format!("版本 {}", env!("CARGO_PKG_VERSION"))),
+                            )
+                            .child(
+                                div()
+                                    .text_sm()
+                                    .text_color(colors.disabled)
+                                    .child("史上最快图片浏览器 · Rust + GPUI + libjpeg-turbo SIMD"),
+                            )
+                            .child(
+                                div()
+                                    .text_sm()
+                                    .text_color(colors.disabled)
+                                    .child("https://github.com/yiutyi/turboview"),
+                            ),
+                    ),
+            )
+        } else {
+            None
+        };
+
+        // 根布局：纵向 flex —— 内容行（flex_1）+ 状态栏（固定 30px）。
+        // 状态栏走普通文档流：以前 absolute + bottom_0 时在部分环境下整条不渲染。
+        // 注意：必须给显式宽高。size_full()=100% 在此解析不到视口（父容器高度 auto），
+        // flex 会整体塌缩；显式 viewport 尺寸后 flex_1 内容行才能拿到剩余高度。
+        div()
+            .id("root")
+            .relative()
+            .w(viewport.width)
+            .h(viewport.height)
+            .flex()
+            .flex_col()
+            .bg(colors.background)
+            .text_color(colors.text)
+            .track_focus(&self.focus_handle)
+            .on_action(cx.listener(Self::on_next_image))
+            .on_action(cx.listener(Self::on_prev_image))
+            .on_action(cx.listener(Self::on_zoom_in))
+            .on_action(cx.listener(Self::on_zoom_out))
+            .on_action(cx.listener(Self::on_zoom_actual))
+            .on_action(cx.listener(Self::on_zoom_fit))
+            .on_action(cx.listener(Self::on_toggle_fast))
+            .on_action(cx.listener(Self::on_toggle_sidebar))
+            .on_action(cx.listener(Self::on_toggle_theme))
+            .on_action(cx.listener(Self::on_refresh_tree))
+            .on_action(cx.listener(Self::on_toggle_fullscreen))
+            .on_action(cx.listener(Self::on_exit_fullscreen))
+            .on_action(cx.listener(Self::on_random))
+            .on_action(cx.listener(Self::on_toggle_slideshow))
+            .on_action(cx.listener(Self::on_quit))
+            .on_action(cx.listener(Self::on_delete_image))
+            .on_action(cx.listener(Self::on_copy_image))
+            .on_action(cx.listener(Self::on_copy_path))
+            .on_action(cx.listener(Self::on_reveal_in_explorer))
+            .on_drop(cx.listener(Self::on_file_drop))
+            // 内容行：侧边栏 + 图片区，吃掉状态栏以外的全部高度
+            .child(
+                div()
+                    .id("content")
+                    .flex_1()
+                    .min_h_0()
+                    .flex()
+                    .flex_row()
+                    .relative()
+                    .children(sidebar)
+                    .child(image_area),
+            )
+            .child(status_bar)
+            .children(close_btn)
+            .children(about_layer)
+    }
+}

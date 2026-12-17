@@ -7,8 +7,8 @@
 
 use std::collections::HashMap;
 use std::hash::Hash;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 static NEXT_TASK_ID: AtomicU64 = AtomicU64::new(1);
 
@@ -95,9 +95,7 @@ impl<K: Clone + Eq + Hash> TaskRegistry<K> {
     }
 
     pub fn token(&self, key: &K) -> Option<CancellationToken> {
-        self.active
-            .get(key)
-            .map(|task| task.cancellation.clone())
+        self.active.get(key).map(|task| task.cancellation.clone())
     }
 
     pub fn cancel(&mut self, key: &K) -> bool {

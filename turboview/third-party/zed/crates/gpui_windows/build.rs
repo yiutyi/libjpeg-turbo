@@ -1,13 +1,23 @@
 #![allow(clippy::disallowed_methods, reason = "build scripts are exempt")]
 
 fn main() {
-    #[cfg(not(all(target_os = "windows", not(debug_assertions))))]
     println!("cargo:rerun-if-changed=build.rs");
+    let target_windows = std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows");
+    if !target_windows {
+        return;
+    }
     #[cfg(target_os = "windows")]
     {
-        // Compile HLSL shaders
+        // Compile HLSL shaders (native Windows host only; fxc.exe is a Windows tool)
         #[cfg(not(debug_assertions))]
         compile_shaders();
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        // TurboView: 在 Linux 上交叉编译 release 时无法运行 fxc.exe，让
+        // directx_renderer 改用运行时 D3DCompile（见 patches/02-*.patch）。
+        println!("cargo:rustc-check-cfg=cfg(gpui_runtime_shaders)");
+        println!("cargo:rustc-cfg=gpui_runtime_shaders");
     }
 }
 

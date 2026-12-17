@@ -1,0 +1,15 @@
+--- a/third-party/unrar_sys/build.rs
++++ b/third-party/unrar_sys/build.rs
+@@ -54,8 +54,11 @@
+         "scantree",
+         "dll",
+         "qopen",
+-        "isnt",
+     ].iter().map(|&s| format!("vendor/unrar/{s}.cpp")).collect();
++    let mut files = files;
++    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
++        files.push("vendor/unrar/isnt.cpp".to_string());
++    }
+     cc::Build::new()
+         .cpp(true) // Switch to C++ library compilation.
+         .opt_level(2)

@@ -62,7 +62,7 @@ pub struct WindowsWindowState {
     pub last_reported_capslock: Cell<Option<Capslock>>,
     pub hovered: Cell<bool>,
     pub last_visibility: Cell<Option<WindowVisibility>>,
-    pub direct_manipulation: DirectManipulationHandler,
+    pub direct_manipulation: Option<DirectManipulationHandler>,
 
     pub renderer: RefCell<DirectXRenderer>,
     /// Set when the next `draw_window` call must be treated as a forced
@@ -155,8 +155,17 @@ impl WindowsWindowState {
         let fullscreen = None;
         let initial_placement = None;
 
-        let direct_manipulation = DirectManipulationHandler::new(hwnd, scale_factor)
-            .context("initializing Direct Manipulation")?;
+        let direct_manipulation = match DirectManipulationHandler::new(hwnd, scale_factor) {
+            Ok(handler) => Some(handler),
+            Err(err) => {
+                // Direct Manipulation is unavailable in some environments
+                // (e.g. Wine, Windows Server Core, stripped touch stacks).
+                // Touchpad gestures degrade gracefully, but the window itself
+                // must still open.
+                log::warn!("Direct Manipulation unavailable: {err:?}");
+                None
+            }
+        };
 
         Ok(Self {
             origin: Cell::new(origin),

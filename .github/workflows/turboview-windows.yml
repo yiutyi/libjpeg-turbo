@@ -1,0 +1,166 @@
+name: TurboView Windows CI
+
+on:
+  push:
+    tags: ["v*"]
+    paths:
+      - "turboview/**"
+      - ".github/workflows/turboview-windows.yml"
+  pull_request:
+    paths:
+      - "turboview/**"
+      - ".github/workflows/turboview-windows.yml"
+  workflow_dispatch:
+
+concurrency:
+  group: turboview-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      # 补丁文件按 LF 存储，避免 Windows 检出时被自动转换导致 git apply 失败
+      - name: Disable CRLF conversion
+        run: git config --global core.autocrlf false
+
+      - uses: actions/checkout@v4
+
+      - name: Set up MSVC developer environment
+        uses: ilammy/msvc-dev-cmd@v1
+
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+          components: rustfmt, clippy
+
+      - name: Cache cargo registry and build
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            turboview/target
+          key: ${{ runner.os }}-cargo-${{ hashFiles('turboview/Cargo.lock') }}
+          restore-keys: ${{ runner.os }}-cargo-
+
+      - name: Build libjpeg-turbo static library
+        shell: cmd
+        run: turboview\scripts\build-turbojpeg.bat
+
+      - name: Verify vendored third-party patches
+        shell: bash
+        run: bash turboview/scripts/verify-patches.sh
+
+      - name: Check formatting
+        working-directory: turboview
+        run: cargo fmt --check
+
+      - name: Clippy
+        working-directory: turboview
+        run: cargo clippy --all-targets --target x86_64-pc-windows-msvc -- -D warnings
+
+      - name: Unit tests
+        working-directory: turboview
+        run: cargo test --lib --target x86_64-pc-windows-msvc
+
+      - name: Build release
+        working-directory: turboview
+        run: cargo build --release --target x86_64-pc-windows-msvc
+
+      - name: Audit version resource and DLL imports
+        working-directory: turboview
+        run: |
+          $exe = "target/x86_64-pc-windows-msvc/release/turboview.exe"
+          if (-not (Test-Path $exe)) { throw "release exe not found: $exe" }
+          $expected = (Select-String -Path Cargo.toml -Pattern '^version\s*=\s*"([^"]+)"' | Select-Object -First 1).Matches[0].Groups[1].Value
+          $vi = (Get-Item $exe).VersionInfo
+          Write-Host "expected version: $expected"
+          Write-Host "ProductName: $($vi.ProductName) / ProductVersion: $($vi.ProductVersion) / FileVersion: $($vi.FileVersion)"
+          if ($vi.ProductName -ne "TurboView") { throw "VERSIONINFO ProductName mismatch: $($vi.ProductName)" }
+          if ($vi.ProductVersion -notlike "$expected*") { throw "VERSIONINFO ProductVersion mismatch: $($vi.ProductVersion)" }
+          if ($vi.FileDescription -ne "TurboView image viewer") { throw "VERSIONINFO FileDescription mismatch: $($vi.FileDescription)" }
+
+          $dump = (& dumpbin /imports $exe | Out-String)
+          $dlls = [regex]::Matches($dump, '(?im)^\s+([A-Za-z0-9_.\-]+\.dll)\s*$') |
+            ForEach-Object { $_.Groups[1].Value.ToLowerInvariant() } | Sort-Object -Unique
+          if (-not $dlls) { throw "dumpbin returned no import table" }
+          Write-Host "imports: $($dlls -join ', ')"
+          $bad = $dlls | Where-Object { $_ -match '^(vcruntime|msvcp|concrt|ucrtbase|api-ms-win-crt|icu)' }
+          if ($bad) { throw "unexpected dynamic runtime/ICU import (expected static CRT): $($bad -join ', ')" }
+
+      - name: Stage portable package
+        run: |
+          $stage = "dist/TurboView"
+          if (Test-Path $stage) { Remove-Item $stage -Recurse -Force }
+          New-Item -ItemType Directory -Force -Path "$stage/scripts" | Out-Null
+          Copy-Item "turboview/target/x86_64-pc-windows-msvc/release/turboview.exe" $stage
+          Copy-Item "turboview/README.md" $stage
+          Copy-Item "turboview/CHANGELOG.md" $stage
+          Copy-Item "turboview/PATCHES.md" $stage
+          Copy-Item "turboview/scripts/collect-logs.ps1" "$stage/scripts/"
+          foreach ($f in "LICENSE.md", "README.ijg") {
+            if (Test-Path $f) { Copy-Item $f $stage }
+          }
+          # 开发笔记、日志、样本目录不随发布包分发
+          Get-ChildItem $stage -Force | Where-Object { $_.Name -in @(".workbuddy", "logs", "samples") } | Remove-Item -Recurse -Force
+          Compress-Archive -Path $stage -DestinationPath "dist/TurboView-windows-x64.zip" -Force
+          $hash = (Get-FileHash "dist/TurboView-windows-x64.zip" -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$hash  TurboView-windows-x64.zip" | Set-Content -Path "dist/TurboView-windows-x64.zip.sha256" -Encoding ascii
+          Write-Host "SHA256: $hash"
+
+      - name: Smoke test (startup + first frame, informational on headless runner)
+        id: smoke
+        continue-on-error: true
+        working-directory: turboview
+        run: |
+          $exe = (Resolve-Path "target/x86_64-pc-windows-msvc/release/turboview.exe").Path
+          $logDir = Join-Path (Split-Path $exe) "logs"
+          if (Test-Path $logDir) { Remove-Item $logDir -Recurse -Force }
+          $p = Start-Process -FilePath $exe -ArgumentList "--smoke-test" -PassThru -WorkingDirectory (Split-Path $exe)
+          if (-not $p.WaitForExit(90000)) {
+            try { $p.Kill() } catch {}
+            throw "smoke test timed out after 90s"
+          }
+          $p.Refresh()
+          Write-Host "smoke exit code: $($p.ExitCode)"
+          foreach ($name in "perf.log", "error.log", "panic.log") {
+            $f = Join-Path $logDir $name
+            if (Test-Path $f) { Write-Host "--- $name ---"; Get-Content $f }
+          }
+          $ready = Join-Path $logDir "smoke-ready.txt"
+          if ($p.ExitCode -ne 0 -or -not (Test-Path $ready)) { throw "smoke test failed (no smoke-ready.txt or non-zero exit)" }
+          Write-Host "--- smoke-ready.txt ---"
+          Get-Content $ready
+
+      - name: Upload smoke logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: TurboView-smoke-logs
+          path: turboview/target/x86_64-pc-windows-msvc/release/logs
+          if-no-files-found: ignore
+
+      - name: Upload portable artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: TurboView-windows-x64
+          path: |
+            dist/TurboView-windows-x64.zip
+            dist/TurboView-windows-x64.zip.sha256
+
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: |
+            dist/TurboView-windows-x64.zip
+            dist/TurboView-windows-x64.zip.sha256

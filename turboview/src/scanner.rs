@@ -56,7 +56,10 @@ unsafe extern "system" {
         lpSearchFilter: *const core::ffi::c_void,
         dwAdditionalFlags: u32,
     ) -> *mut core::ffi::c_void;
-    fn FindNextFileW(hFindFile: *mut core::ffi::c_void, lpFindFileData: *mut WIN32_FIND_DATAW) -> i32;
+    fn FindNextFileW(
+        hFindFile: *mut core::ffi::c_void,
+        lpFindFileData: *mut WIN32_FIND_DATAW,
+    ) -> i32;
     fn FindClose(hFindFile: *mut core::ffi::c_void) -> i32;
     fn GetLastError() -> u32;
 }
@@ -134,10 +137,7 @@ fn worker(st: Arc<ScanState>, exts: &'static [&'static str], tx: flume::Sender<S
                     break None; // 全树扫完
                 }
                 // 短超时轮询：取消时无需专门 notify
-                let (nq, _timeout) = st
-                    .cv
-                    .wait_timeout(q, Duration::from_millis(50))
-                    .unwrap();
+                let (nq, _timeout) = st.cv.wait_timeout(q, Duration::from_millis(50)).unwrap();
                 q = nq;
             }
         };
@@ -152,8 +152,7 @@ fn worker(st: Arc<ScanState>, exts: &'static [&'static str], tx: flume::Sender<S
     }
     // 退出前 flush 尾批：不满 BATCH_SIZE 的图片也要计数和发出
     if !batch.is_empty() {
-        st.images_found
-            .fetch_add(batch.len(), Ordering::Relaxed);
+        st.images_found.fetch_add(batch.len(), Ordering::Relaxed);
         let _ = tx.send(ScanEvent::Batch {
             images: batch,
             dirs: st.dirs_scanned.load(Ordering::Relaxed),
@@ -234,8 +233,7 @@ fn scan_dir(
                 p.push(name);
                 batch.push(p);
                 if batch.len() >= BATCH_SIZE {
-                    st.images_found
-                        .fetch_add(batch.len(), Ordering::Relaxed);
+                    st.images_found.fetch_add(batch.len(), Ordering::Relaxed);
                     let _ = tx.send(ScanEvent::Batch {
                         images: std::mem::take(batch),
                         dirs: st.dirs_scanned.load(Ordering::Relaxed),

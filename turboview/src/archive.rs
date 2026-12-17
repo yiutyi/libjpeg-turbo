@@ -21,6 +21,37 @@ pub const IMAGE_EXTENSIONS: &[&str] = &[
 /// 支持的压缩包扩展名（目录扫描用）
 pub const ARCHIVE_EXTENSIONS: &[&str] = &["zip", "7z", "rar"];
 
+/// 单个压缩包条目解压到内存的字节上限（防 zip bomb / 伪造长度字段）。
+pub const MAX_ENTRY_BYTES: u64 = 256 * 1024 * 1024;
+/// 单个压缩包列出的图片条目数上限（防百万条目拖垮侧边栏/列表内存）。
+pub const MAX_IMAGE_ENTRIES: usize = 100_000;
+
+/// 条目名是否安全：拒绝绝对路径、盘符前缀和含 `..` 的路径段。
+/// 本程序只把条目解到内存，但仍用统一规则过滤畸形/恶意路径名。
+fn is_safe_entry_name(name: &str) -> bool {
+    if name.is_empty() || name.starts_with('/') || name.starts_with('\\') {
+        return false;
+    }
+    let bytes = name.as_bytes();
+    if bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' {
+        return false;
+    }
+    name.split(['/', '\\']).all(|part| part != "..")
+}
+
+/// 带字节上限地读取：超过 `limit` 立即返回错误，而不是先吃满内存。
+fn read_capped<R: Read>(reader: &mut R, limit: u64) -> Result<Vec<u8>> {
+    let mut buf = Vec::new();
+    reader
+        .take(limit.saturating_add(1))
+        .read_to_end(&mut buf)
+        .context("读取压缩包条目数据失败")?;
+    if buf.len() as u64 > limit {
+        anyhow::bail!("压缩包条目解压后超过上限（{} MB）", limit / (1024 * 1024));
+    }
+    Ok(buf)
+}
+
 /// 判断路径是否是受支持的压缩包（按扩展名）
 pub fn is_archive(path: &Path) -> bool {
     path.extension()
@@ -31,11 +62,7 @@ pub fn is_archive(path: &Path) -> bool {
 
 /// 条目名是否为受支持的图片
 fn is_image_name(name: &str) -> bool {
-    let ext = name
-        .rsplit('.')
-        .next()
-        .unwrap_or("")
-        .to_ascii_lowercase();
+    let ext = name.rsplit('.').next().unwrap_or("").to_ascii_lowercase();
     IMAGE_EXTENSIONS.contains(&ext.as_str())
 }
 
@@ -75,6 +102,9 @@ pub fn list_images(archive: &Path) -> Result<Vec<String>> {
     };
     names.sort_unstable();
     names.dedup();
+    if names.len() > MAX_IMAGE_ENTRIES {
+        names.truncate(MAX_IMAGE_ENTRIES);
+    }
     Ok(names)
 }
 
@@ -129,7 +159,7 @@ fn list_zip(archive: &Path) -> Result<Vec<String>> {
             continue;
         };
         let name = name.to_string();
-        if is_image_name(&name) {
+        if is_image_name(&name) && is_safe_entry_name(&name) {
             out.push(name);
         }
     }
@@ -156,11 +186,16 @@ fn extract_zip(archive: &Path, name: &str) -> Result<Vec<u8>> {
     let mut entry = zip
         .by_name(name)
         .with_context(|| format!("解压 ZIP 条目 {name} 失败（条目数据可能损坏）"))?;
-    let mut buf = Vec::with_capacity(entry.size() as usize);
-    entry
-        .read_to_end(&mut buf)
-        .with_context(|| format!("读取 ZIP 条目 {name} 数据失败"))?;
-    Ok(buf)
+    if entry.size() > MAX_ENTRY_BYTES {
+        anyhow::bail!(
+            "ZIP 条目 {name} 解压后 {} 字节，超过 {} MB 上限",
+            entry.size(),
+            MAX_ENTRY_BYTES / (1024 * 1024)
+        );
+    }
+    // 不信任中央目录声明的大小：最多读 上限+1 字节，超出即报错。
+    read_capped(&mut entry, MAX_ENTRY_BYTES)
+        .with_context(|| format!("读取 ZIP 条目 {name} 数据失败"))
 }
 
 // ---------------------------------------------------------------- 7z
@@ -172,7 +207,8 @@ fn list_7z(archive: &Path) -> Result<Vec<String>> {
     let mut out = Vec::new();
     reader
         .for_each_entries(|entry, _| {
-            if !entry.is_directory && is_image_name(&entry.name) {
+            if !entry.is_directory && is_image_name(&entry.name) && is_safe_entry_name(&entry.name)
+            {
                 out.push(entry.name.clone());
             }
             Ok(true)
@@ -185,11 +221,21 @@ fn extract_7z(archive: &Path, name: &str) -> Result<Vec<u8>> {
     let mut reader = sevenz_rust::SevenZReader::open(archive, sevenz_rust::Password::empty())
         .with_context(|| format!("无法打开 7z {}", archive.display()))?;
     let mut found: Option<Vec<u8>> = None;
+    let mut limit_error = false;
     reader
         .for_each_entries(|entry, src| {
             if entry.name == name {
-                let mut buf = Vec::with_capacity(entry.size as usize);
-                src.read_to_end(&mut buf)?;
+                if entry.size > MAX_ENTRY_BYTES {
+                    limit_error = true;
+                    return Ok(false);
+                }
+                let mut buf = Vec::new();
+                src.take(MAX_ENTRY_BYTES.saturating_add(1))
+                    .read_to_end(&mut buf)?;
+                if buf.len() as u64 > MAX_ENTRY_BYTES {
+                    limit_error = true;
+                    return Ok(false);
+                }
                 found = Some(buf);
                 Ok(false) // 命中即停，后续 folder 不再解码
             } else {
@@ -201,6 +247,12 @@ fn extract_7z(archive: &Path, name: &str) -> Result<Vec<u8>> {
             }
         })
         .with_context(|| format!("解压 7z 条目 {name} 失败"))?;
+    if limit_error {
+        anyhow::bail!(
+            "7z 条目 {name} 解压后超过 {} MB 上限",
+            MAX_ENTRY_BYTES / (1024 * 1024)
+        );
+    }
     found.ok_or_else(|| anyhow::anyhow!("7z 中不存在条目 {name}"))
 }
 
@@ -214,8 +266,9 @@ fn list_rar(archive: &Path) -> Result<Vec<String>> {
     let mut out = Vec::new();
     for item in listing {
         let header = item.context("读取 RAR 条目失败")?;
-        if !header.is_directory() && is_image_name(&header.filename.to_string_lossy()) {
-            out.push(header.filename.to_string_lossy().into_owned());
+        let name = header.filename.to_string_lossy();
+        if !header.is_directory() && is_image_name(&name) && is_safe_entry_name(&name) {
+            out.push(name.into_owned());
         }
     }
     Ok(out)
@@ -229,13 +282,139 @@ fn extract_rar(archive: &Path, name: &str) -> Result<Vec<u8>> {
         match open.read_header().context("读取 RAR 条目失败")? {
             Some(entry) => {
                 if entry.entry().filename.to_string_lossy() == name {
+                    if entry.entry().unpacked_size > MAX_ENTRY_BYTES {
+                        anyhow::bail!(
+                            "RAR 条目 {name} 解压后 {} 字节，超过 {} MB 上限",
+                            entry.entry().unpacked_size,
+                            MAX_ENTRY_BYTES / (1024 * 1024)
+                        );
+                    }
                     let (buf, next) = entry.read().context("解压 RAR 条目失败")?;
                     let _ = next;
+                    if buf.len() as u64 > MAX_ENTRY_BYTES {
+                        anyhow::bail!(
+                            "RAR 条目 {name} 解压后超过 {} MB 上限",
+                            MAX_ENTRY_BYTES / (1024 * 1024)
+                        );
+                    }
                     return Ok(buf);
                 }
                 open = entry.skip().context("跳过 RAR 条目失败")?;
             }
             None => anyhow::bail!("RAR 中不存在条目 {name}"),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::{Cursor, Write};
+
+    fn temp_zip_path() -> std::path::PathBuf {
+        let nonce = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        std::env::temp_dir().join(format!(
+            "turboview-archive-test-{}-{nonce}.zip",
+            std::process::id()
+        ))
+    }
+
+    fn write_zip(entries: &[(&str, &[u8])]) -> std::path::PathBuf {
+        let path = temp_zip_path();
+        let file = File::create(&path).expect("create zip fixture");
+        let mut writer = zip::ZipWriter::new(file);
+        for (name, data) in entries {
+            writer
+                .start_file(*name, zip::write::SimpleFileOptions::default())
+                .expect("start zip entry");
+            writer.write_all(data).expect("write zip entry");
+        }
+        writer.finish().expect("finish zip fixture");
+        path
+    }
+
+    #[test]
+    fn archive_extension_detection_is_case_insensitive() {
+        assert!(is_archive(Path::new("a.zip")));
+        assert!(is_archive(Path::new("A.ZIP")));
+        assert!(is_archive(Path::new(r"dir\b.7z")));
+        assert!(is_archive(Path::new("c.Rar")));
+        assert!(!is_archive(Path::new("d.jpg")));
+        assert!(!is_archive(Path::new("zip")));
+    }
+
+    #[test]
+    fn image_name_filter_is_case_insensitive() {
+        assert!(is_image_name("a.JPG"));
+        assert!(is_image_name("dir/pic.jpeg"));
+        assert!(is_image_name("x.webp"));
+        assert!(!is_image_name("notes.txt"));
+        assert!(!is_image_name("noext"));
+        assert!(!is_image_name(""));
+    }
+
+    #[test]
+    fn unsafe_entry_names_are_rejected() {
+        assert!(is_safe_entry_name("dir/pic.jpg"));
+        assert!(is_safe_entry_name("a/b/c.png"));
+        assert!(!is_safe_entry_name("../evil.jpg"));
+        assert!(!is_safe_entry_name("dir/../../evil.jpg"));
+        assert!(!is_safe_entry_name("/abs.png"));
+        assert!(!is_safe_entry_name(r"\abs.png"));
+        assert!(!is_safe_entry_name("C:/drive.bmp"));
+        assert!(!is_safe_entry_name("c:\\drive.bmp"));
+        assert!(!is_safe_entry_name(""));
+    }
+
+    #[test]
+    fn read_capped_accepts_exact_limit_and_rejects_overflow() {
+        let exact = vec![7u8; 32];
+        let mut cursor = Cursor::new(exact.as_slice());
+        assert_eq!(read_capped(&mut cursor, 32).unwrap().len(), 32);
+
+        let oversized = vec![0u8; 33];
+        let mut cursor = Cursor::new(oversized.as_slice());
+        let err = read_capped(&mut cursor, 32).unwrap_err();
+        assert!(
+            err.to_string().contains("超过上限"),
+            "unexpected error: {err}"
+        );
+    }
+
+    #[test]
+    fn list_images_sorts_filters_and_rejects_unsafe_names() {
+        let path = write_zip(&[
+            ("b.JPG", b"b"),
+            ("a.png", b"a"),
+            ("note.txt", b"x"),
+            ("../evil.jpg", b"e"),
+            ("/abs.gif", b"g"),
+            ("C:/drive.bmp", b"d"),
+            ("dir/c.webp", b"c"),
+        ]);
+        let names = list_images(&path).expect("list zip images");
+        let _ = std::fs::remove_file(&path);
+        assert_eq!(names, vec!["a.png", "b.JPG", "dir/c.webp"]);
+    }
+
+    #[test]
+    fn extract_entry_round_trips_zip_member() {
+        let payload = b"hello turboview";
+        let path = write_zip(&[("dir/pic.jpg", payload), ("other.txt", b"no")]);
+        let bytes = extract_entry(&path, "dir/pic.jpg").expect("extract zip entry");
+        assert_eq!(bytes, payload);
+        assert!(extract_entry(&path, "missing.jpg").is_err());
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn unsupported_archive_extension_is_rejected() {
+        let err = list_images(Path::new("not-an-archive.txt")).unwrap_err();
+        assert!(err.to_string().contains("不支持的压缩包格式"));
+        let err = extract_entry(Path::new("not-an-archive.txt"), "a.jpg").unwrap_err();
+        assert!(err.to_string().contains("不支持的压缩包格式"));
     }
 }

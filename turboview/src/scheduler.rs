@@ -173,8 +173,14 @@ mod tests {
     #[test]
     fn current_task_preempts_prefetch_fifo() {
         let mut scheduler = TaskScheduler::new(8, 1);
-        assert_eq!(scheduler.schedule(1, TaskPriority::Prefetch), ScheduleResult::Queued);
-        assert_eq!(scheduler.schedule(2, TaskPriority::Current), ScheduleResult::Queued);
+        assert_eq!(
+            scheduler.schedule(1, TaskPriority::Prefetch),
+            ScheduleResult::Queued
+        );
+        assert_eq!(
+            scheduler.schedule(2, TaskPriority::Current),
+            ScheduleResult::Queued
+        );
         assert_eq!(scheduler.start_next(), Some(2));
         assert_eq!(scheduler.start_next(), None);
         assert!(scheduler.complete(&2));
@@ -184,11 +190,20 @@ mod tests {
     #[test]
     fn selecting_prefetched_item_promotes_without_duplicate() {
         let mut scheduler = TaskScheduler::new(8, 2);
-        assert_eq!(scheduler.schedule(7, TaskPriority::Prefetch), ScheduleResult::Queued);
-        assert_eq!(scheduler.schedule(7, TaskPriority::Current), ScheduleResult::Promoted);
+        assert_eq!(
+            scheduler.schedule(7, TaskPriority::Prefetch),
+            ScheduleResult::Queued
+        );
+        assert_eq!(
+            scheduler.schedule(7, TaskPriority::Current),
+            ScheduleResult::Promoted
+        );
         assert_eq!(scheduler.pending_len(), 1);
         assert_eq!(scheduler.start_next(), Some(7));
-        assert_eq!(scheduler.schedule(7, TaskPriority::Current), ScheduleResult::AlreadyRunning);
+        assert_eq!(
+            scheduler.schedule(7, TaskPriority::Current),
+            ScheduleResult::AlreadyRunning
+        );
     }
 
     #[test]
@@ -196,11 +211,17 @@ mod tests {
         let mut scheduler = TaskScheduler::new(2, 1);
         scheduler.schedule(1, TaskPriority::Prefetch);
         scheduler.schedule(2, TaskPriority::Roi);
-        assert_eq!(scheduler.schedule(3, TaskPriority::Current), ScheduleResult::Queued);
+        assert_eq!(
+            scheduler.schedule(3, TaskPriority::Current),
+            ScheduleResult::Queued
+        );
         assert_eq!(scheduler.pending_len(), 2);
         assert!(!scheduler.contains_pending(&1));
         assert!(scheduler.contains_pending(&3));
-        assert_eq!(scheduler.schedule(4, TaskPriority::Prefetch), ScheduleResult::RejectedFull);
+        assert_eq!(
+            scheduler.schedule(4, TaskPriority::Prefetch),
+            ScheduleResult::RejectedFull
+        );
     }
 
     #[test]

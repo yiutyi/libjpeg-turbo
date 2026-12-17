@@ -35,12 +35,78 @@ unsafe extern "system" {
     fn GlobalUnlock(hMem: *mut core::ffi::c_void) -> i32;
     fn GlobalFree(hMem: *mut core::ffi::c_void) -> *mut core::ffi::c_void;
     fn GetModuleHandleW(lpModuleName: *const u16) -> *mut core::ffi::c_void;
-    fn GetProcAddress(hModule: *mut core::ffi::c_void, lpProcName: *const u8) -> *mut core::ffi::c_void;
+    fn GetProcAddress(
+        hModule: *mut core::ffi::c_void,
+        lpProcName: *const u8,
+    ) -> *mut core::ffi::c_void;
 }
 
 #[link(name = "user32")]
 unsafe extern "system" {
     fn SetProcessDPIAware() -> i32;
+}
+
+#[link(name = "user32")]
+unsafe extern "system" {
+    fn MessageBoxW(hWnd: HWND, lpText: *const u16, lpCaption: *const u16, uType: u32) -> i32;
+}
+
+const MB_OK: u32 = 0x0000_0000;
+const MB_YESNO: u32 = 0x0000_0004;
+const MB_ICONERROR: u32 = 0x0000_0010;
+const MB_ICONQUESTION: u32 = 0x0000_0020;
+const IDYES: i32 = 6;
+
+/// 启动失败时弹出系统错误框（GUI 子系统没有控制台，否则用户只看到什么都没发生）。
+pub fn show_error_box(title: &str, text: &str) {
+    let t = wide(text);
+    let c = wide(title);
+    unsafe {
+        MessageBoxW(
+            std::ptr::null_mut(),
+            t.as_ptr(),
+            c.as_ptr(),
+            MB_OK | MB_ICONERROR,
+        );
+    }
+}
+
+/// 首次启动询问是否注册默认图片查看器；用户选择后记录到 HKCU，之后不再打扰。
+/// 已注册或设置 `TURBOVIEW_NO_VIEWER_PROMPT=1` 时直接跳过。
+pub fn maybe_prompt_default_viewer(exe: &Path) {
+    if std::env::var_os("TURBOVIEW_NO_VIEWER_PROMPT").is_some() {
+        return;
+    }
+    if is_default_viewer_registered() {
+        return;
+    }
+    if reg_get_string("Software\\TurboView", "DefaultViewerPrompted").is_some() {
+        return;
+    }
+    let text = "是否将 TurboView 设为 .jpg / .png 的默认图片查看器？\n\n\
+                以后可随时在 Windows 设置 → 默认应用中更改。";
+    let t = wide(text);
+    let c = wide("TurboView");
+    let rc = unsafe {
+        MessageBoxW(
+            std::ptr::null_mut(),
+            t.as_ptr(),
+            c.as_ptr(),
+            MB_YESNO | MB_ICONQUESTION,
+        )
+    };
+    if rc == 0 {
+        return; // 无法显示对话框时不记录，下次启动再试
+    }
+    if rc == IDYES {
+        let _ = register_default_viewer(exe);
+    }
+    let _ = reg_write_string("Software\\TurboView", Some("DefaultViewerPrompted"), "1");
+}
+
+/// 是否已经注册过 TurboView 的 ProgID（旧版本曾无提示自动注册）。
+fn is_default_viewer_registered() -> bool {
+    reg_key_exists("Software\\Classes\\TurboView.Image\\shell\\open\\command")
 }
 
 /// 设置 PerMonitorV2 DPI 感知。
@@ -86,11 +152,14 @@ unsafe extern "system" {
 }
 
 fn wide(s: &str) -> Vec<u16> {
-    OsStr::new(s).encode_wide().chain(std::iter::once(0)).collect()
+    OsStr::new(s)
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect()
 }
 
-/// 读取 Windows 个性化设置中的应用浅色/深色偏好。
-/// SystemUsesLightTheme=0 表示深色，1 表示浅色；读取失败时安全回退浅色。
+// 读取 Windows 个性化设置中的应用浅色/深色偏好。
+// SystemUsesLightTheme=0 表示深色，1 表示浅色；读取失败时安全回退浅色。
 #[link(name = "advapi32")]
 unsafe extern "system" {
     fn RegGetValueW(
@@ -588,6 +657,8 @@ const HKEY_CURRENT_USER: HKEY = 0x8000_0001 as HKEY;
 const REG_SZ: u32 = 1;
 /// KEY_SET_VALUE | KEY_CREATE_SUB_KEY
 const KEY_WRITE: u32 = 0x0002_0006;
+/// KEY_QUERY_VALUE
+const KEY_READ: u32 = 0x0002_0001;
 const ERROR_SUCCESS: i32 = 0;
 const REG_OPTION_NON_VOLATILE: u32 = 0;
 const SHCNE_ASSOCCHANGED: u32 = 0x0800_0000;
@@ -613,6 +684,13 @@ unsafe extern "system" {
         dwType: u32,
         lpData: *const u8,
         cbData: u32,
+    ) -> i32;
+    fn RegOpenKeyExW(
+        hKey: HKEY,
+        lpSubKey: *const u16,
+        ulOptions: u32,
+        samDesired: u32,
+        phkResult: *mut HKEY,
     ) -> i32;
     fn RegCloseKey(hKey: HKEY) -> i32;
 }
@@ -664,6 +742,56 @@ fn reg_write_string(subkey: &str, value_name: Option<&str>, data: &str) -> io::R
         }
     }
     Ok(())
+}
+
+/// 读取 HKCU 下某个字符串值；不存在/类型不符返回 None。
+fn reg_get_string(subkey: &str, value_name: &str) -> Option<String> {
+    unsafe {
+        let sub = wide(subkey);
+        let val = wide(value_name);
+        let mut size: u32 = 0;
+        let rc = RegGetValueW(
+            HKEY_CURRENT_USER,
+            sub.as_ptr(),
+            val.as_ptr(),
+            0,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            &mut size,
+        );
+        if rc != ERROR_SUCCESS || size < 2 {
+            return None;
+        }
+        let mut buf: Vec<u16> = vec![0; (size as usize).div_ceil(2)];
+        let rc = RegGetValueW(
+            HKEY_CURRENT_USER,
+            sub.as_ptr(),
+            val.as_ptr(),
+            0,
+            std::ptr::null_mut(),
+            buf.as_mut_ptr() as *mut core::ffi::c_void,
+            &mut size,
+        );
+        if rc != ERROR_SUCCESS {
+            return None;
+        }
+        let end = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
+        String::from_utf16(&buf[..end]).ok()
+    }
+}
+
+fn reg_key_exists(subkey: &str) -> bool {
+    unsafe {
+        let sub = wide(subkey);
+        let mut hkey: HKEY = std::ptr::null_mut();
+        let rc = RegOpenKeyExW(HKEY_CURRENT_USER, sub.as_ptr(), 0, KEY_READ, &mut hkey);
+        if rc == ERROR_SUCCESS {
+            RegCloseKey(hkey);
+            true
+        } else {
+            false
+        }
+    }
 }
 
 /// 把 TurboView 注册为 jpg/png 的默认图片查看器。
@@ -818,7 +946,10 @@ const STORAGE_DEVICE_SEEK_PENALTY_PROPERTY: u32 = 7;
 const PROPERTY_STANDARD_QUERY: u32 = 0;
 
 fn wide_os(p: &Path) -> Vec<u16> {
-    p.as_os_str().encode_wide().chain(std::iter::once(0)).collect()
+    p.as_os_str()
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect()
 }
 
 /// 物理内存：(总量, 可用量)，字节。失败返回 None。

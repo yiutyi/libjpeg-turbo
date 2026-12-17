@@ -45,14 +45,8 @@ pub struct DecodedImage {
     pub fast: bool,
 }
 
-/// 显示方向坐标系中的矩形（原始分辨率，像素）
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct RoiRect {
-    pub x: u32,
-    pub y: u32,
-    pub w: u32,
-    pub h: u32,
-}
+/// 显示方向坐标系中的矩形（原始分辨率，像素），定义收敛到跨平台库模块。
+pub use crate::viewport::RoiRect;
 
 // 源码级链接声明：cargo 1.99 不会把 build script 的 `-l` 传给同包 bin 目标
 // （verbose 取证确认只有 -L 到达），导致 LNK2019。#[link] 直接编入 crate
@@ -121,8 +115,7 @@ fn read_jpeg(path: &Path) -> Result<(MmapOrVec, f64)> {
             .with_context(|| format!("无法读取 {}", path.display()))?;
         return Ok((MmapOrVec::Vec(data), start.elapsed().as_secs_f64() * 1000.0));
     }
-    let file =
-        std::fs::File::open(path).with_context(|| format!("无法打开 {}", path.display()))?;
+    let file = std::fs::File::open(path).with_context(|| format!("无法打开 {}", path.display()))?;
     let len = file.metadata()?.len();
     if len == 0 {
         anyhow::bail!("空文件: {}", path.display());
@@ -212,6 +205,7 @@ fn decode_jpeg_inner(
     if width <= 0 || height <= 0 {
         anyhow::bail!("JPEG 尺寸非法: {}x{}", width, height);
     }
+    crate::limits::check_dimensions(width as u32, height as u32)?;
 
     let m = pick_scale_num(width as u32, height as u32, max_dim);
     let scaled_w = ((width as u32 * m).div_ceil(8)) as c_int;
@@ -508,15 +502,31 @@ pub fn decode_png_fast_bytes(data: &[u8], read_ms: f64, max_dim: u32) -> Option<
             }
             3 => {
                 for i in 0..stride {
-                    let a = if i >= bpp { raw[ds + i - bpp] as u16 } else { 0 };
-                    let b = if y > 0 { raw[ds + i - stride - 1] as u16 } else { 0 };
+                    let a = if i >= bpp {
+                        raw[ds + i - bpp] as u16
+                    } else {
+                        0
+                    };
+                    let b = if y > 0 {
+                        raw[ds + i - stride - 1] as u16
+                    } else {
+                        0
+                    };
                     raw[ds + i] = raw[ds + i].wrapping_add(((a + b) / 2) as u8);
                 }
             }
             4 => {
                 for i in 0..stride {
-                    let a = if i >= bpp { raw[ds + i - bpp] as i16 } else { 0 };
-                    let b = if y > 0 { raw[ds + i - stride - 1] as i16 } else { 0 };
+                    let a = if i >= bpp {
+                        raw[ds + i - bpp] as i16
+                    } else {
+                        0
+                    };
+                    let b = if y > 0 {
+                        raw[ds + i - stride - 1] as i16
+                    } else {
+                        0
+                    };
                     let c = if y > 0 && i >= bpp {
                         raw[ds + i - stride - 1 - bpp] as i16
                     } else {
@@ -931,12 +941,12 @@ pub fn decode_jpeg_roi(
     let jpeg = &*data;
 
     // 预检 1：JPEG 结构 + EXIF 方向（以文件为准，缓存里的 orientation 可能过期）
-    let (_, exif_o) = scan_jpeg_markers(jpeg)
-        .ok_or_else(|| anyhow::anyhow!("ROI 预检失败: JPEG 结构异常"))?;
+    let (_, exif_o) =
+        scan_jpeg_markers(jpeg).ok_or_else(|| anyhow::anyhow!("ROI 预检失败: JPEG 结构异常"))?;
     let orientation = exif_o.unwrap_or(orientation);
 
-    let raw_rect = roi_to_raw(orientation, raw_w, raw_h, rect)
-        .ok_or_else(|| anyhow::anyhow!("ROI 空区域"))?;
+    let raw_rect =
+        roi_to_raw(orientation, raw_w, raw_h, rect).ok_or_else(|| anyhow::anyhow!("ROI 空区域"))?;
     if raw_rect.w == 0 || raw_rect.h == 0 {
         anyhow::bail!("ROI 空区域");
     }
@@ -1026,11 +1036,10 @@ pub fn decode_jpeg_roi(
     let (decoded, cw2, ch2) = unsafe {
         let cropped = std::slice::from_raw_parts(dst, dst_size as usize);
         // 裁剪块还没有方向信息，先按 orientation=1 解出来
-        let r = decode_jpeg_inner(cropped, fast, u32::MAX, read_ms, Some(1))
-            .map(|d| {
-                let (w, h) = (d.width, d.height);
-                (d, w, h)
-            });
+        let r = decode_jpeg_inner(cropped, fast, u32::MAX, read_ms, Some(1)).map(|d| {
+            let (w, h) = (d.width, d.height);
+            (d, w, h)
+        });
         tjFree(dst);
         r?
     };
@@ -1063,7 +1072,6 @@ pub fn decode_jpeg_roi(
         fast,
     })
 }
-
 
 #[cfg(test)]
 mod png_decode_limit_tests {
