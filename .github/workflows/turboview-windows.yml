@@ -2,6 +2,8 @@ name: TurboView Windows CI
 
 on:
   push:
+    # 指定 branches 后普通分支 push 才会触发；tag push 用 v* 发 Release
+    branches: ["**"]
     tags: ["v*"]
     paths:
       - "turboview/**"
