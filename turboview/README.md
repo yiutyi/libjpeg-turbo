@@ -85,7 +85,7 @@ Diagnostics and automation:
 - `turboview.exe --smoke-test` opens the window, waits for the first rendered frame (up to 20 s), writes `logs/smoke-ready.txt` with timing and exits; exit code is non-zero if startup/first frame fails.
 - `turboview.exe --version` writes the version to `logs/version.txt` (the GUI subsystem has no console).
 - `powershell -ExecutionPolicy Bypass -File scripts\collect-logs.ps1` packs the logs plus an environment summary into `TurboView-logs-<time>.zip` for bug reports.
-- Pushing a `v*` tag runs `.github/workflows/turboview-windows.yml`, which runs fmt/clippy/unit tests, audits the exe's version resource and DLL import table, runs the smoke test (informational on headless runners), uploads the portable ZIP plus `.sha256`, and publishes a GitHub Release.
+- Pushing a `v*` tag runs `.github/workflows/turboview-windows.yml`, which runs fmt/clippy/unit tests, audits the exe's version resource and DLL import table, runs the smoke test as a required startup/first-frame gate, uploads the portable ZIP plus `.sha256`, and publishes a GitHub Release.
 
 Vendored dependencies: `third-party/zed` contains only the 13 crates needed by `gpui`/`gpui_windows` (trimmed from the full editor checkout), and `third-party/unrar_sys` is a vendored patched copy. See `PATCHES.md` and `third-party/patches/`; `bash scripts/verify-patches.sh` (or `git apply -R --check third-party/patches/*.patch`) verifies the source still matches the recorded patches.
 

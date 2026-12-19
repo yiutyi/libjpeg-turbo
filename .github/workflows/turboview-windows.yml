@@ -130,9 +130,8 @@ jobs:
           "$hash  TurboView-windows-x64.zip" | Set-Content -Path "dist/TurboView-windows-x64.zip.sha256" -Encoding ascii
           Write-Host "SHA256: $hash"
 
-      - name: Smoke test (startup + first frame, informational on headless runner)
+      - name: Smoke test (startup + first frame)
         id: smoke
-        continue-on-error: true
         working-directory: turboview
         run: |
           $exe = (Resolve-Path "target/x86_64-pc-windows-msvc/release/turboview.exe").Path
