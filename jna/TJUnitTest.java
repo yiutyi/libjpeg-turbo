@@ -103,8 +103,8 @@ final class TJUnitTest {
       buf.setShort(index * 2, (short)value);
   }
 
-  static void initBuf(Pointer buf, int w, int h, int pf, boolean bottomUp)
-                      throws Exception {
+  static void initBuf(Pointer buf, int w, int h, int pf, boolean bottomUp,
+                      boolean solid) throws Exception {
     int roffset = TJ.RED_OFFSET[pf];
     int goffset = TJ.GREEN_OFFSET[pf];
     int boffset = TJ.BLUE_OFFSET[pf];
@@ -151,7 +151,9 @@ final class TJUnitTest {
             index = (h - row - 1) * w + col;
           else
             index = row * w + col;
-          if (((row / 8) + (col / 8)) % 2 == 0) {
+          if (solid)
+            setVal(buf, index * ps + goffset, maxSample);
+          else if (((row / 8) + (col / 8)) % 2 == 0) {
             if (row < halfway) {
               setVal(buf, index * ps + roffset, maxSample);
               setVal(buf, index * ps + goffset, maxSample);
@@ -206,7 +208,7 @@ final class TJUnitTest {
   }
 
   static boolean checkBuf(Pointer buf, int w, int h, int pf, int subsamp,
-                          TJ.ScalingFactor sf, boolean bottomUp)
+                          TJ.ScalingFactor sf, boolean bottomUp, boolean solid)
                           throws Exception {
     int roffset = TJ.RED_OFFSET[pf];
     int goffset = TJ.GREEN_OFFSET[pf];
@@ -255,7 +257,7 @@ final class TJUnitTest {
         return true;
       }
 
-      for (int row = 0; row < halfway; row++) {
+      for (int row = 0; row < Math.min(halfway, h); row++) {
         for (int col = 0; col < w; col++) {
           if (bottomUp)
             index = (h - row - 1) * w + col;
@@ -266,7 +268,11 @@ final class TJUnitTest {
           int b = getVal(buf, index * ps + boffset, precision);
           int a = aoffset >= 0 ? getVal(buf, index * ps + aoffset, precision) :
                                  maxSample;
-          if (((row / blockSize) + (col / blockSize)) % 2 == 0) {
+          if (solid) {
+            checkVal0(row, col, r, "R");
+            checkValMax(row, col, g, "G");
+            checkVal0(row, col, b, "B");
+          } else if (((row / blockSize) + (col / blockSize)) % 2 == 0) {
             if (row < halfway) {
               checkValMax(row, col, r, "R");
               checkValMax(row, col, g, "G");
@@ -332,7 +338,8 @@ final class TJUnitTest {
   }
 
   static boolean checkBufYUV(Pointer buf, int w, int h, int subsamp,
-                             TJ.ScalingFactor sf) throws Exception {
+                             TJ.ScalingFactor sf, boolean solid)
+                             throws Exception {
     int hsf = TJ.MCU_WIDTH[subsamp] / 8, vsf = TJ.MCU_HEIGHT[subsamp] / 8;
     int pw = pad(w, hsf), ph = pad(h, vsf);
     int cw = pw / hsf, ch = ph / vsf;
@@ -345,7 +352,9 @@ final class TJUnitTest {
       for (int row = 0; row < ph; row++) {
         for (int col = 0; col < pw; col++) {
           byte y = buf.getByte(ypitch * row + col);
-          if (((row / blockSize) + (col / blockSize)) % 2 == 0) {
+          if (solid)
+            checkVal(row, col, y, "Y", 149);
+          else if (((row / blockSize) + (col / blockSize)) % 2 == 0) {
             if (row < halfway)
               checkValMax(row, col, y, "Y");
             else
@@ -365,7 +374,11 @@ final class TJUnitTest {
             byte u = buf.getByte(ypitch * ph + (uvpitch * row + col)),
                  v = buf.getByte(ypitch * ph + uvpitch * ch +
                                  (uvpitch * row + col));
-            if (((row * vsf / blockSize) + (col * hsf / blockSize)) % 2 == 0) {
+            if (solid) {
+              checkVal(row, col, u, "U", 43);
+              checkVal(row, col, v, "V", 21);
+            } else if (((row * vsf / blockSize) +
+                        (col * hsf / blockSize)) % 2 == 0) {
               checkVal(row, col, u, "U", 128);
               checkVal(row, col, v, "V", 128);
             } else {
@@ -447,7 +460,7 @@ final class TJUnitTest {
 
     try (Memory srcBuf = new Memory(w * h * TJ.PIXEL_SIZE[pf] * sampleSize)) {
 
-      initBuf(srcBuf, w, h, pf, bottomUp);
+      initBuf(srcBuf, w, h, pf, bottomUp, w <= 16 || h <= 16);
 
       if (dstBuf.getValue() != null && dstSize.longValue() != 0)
         dstBuf.getValue().clear(dstSize.longValue());
@@ -473,7 +486,8 @@ final class TJUnitTest {
 
             yuvBuf.clear(yuvSize);
             TJ.encodeYUV8(handle2, srcBuf, w, 0, h, pf, yuvBuf, yuvAlign);
-            boolean success = checkBufYUV(yuvBuf, w, h, subsamp, TJ.UNSCALED);
+            boolean success = checkBufYUV(yuvBuf, w, h, subsamp, TJ.UNSCALED,
+                                          w <= 16 || h <= 16);
 
             // Verify that TJ.tj3EncodeYUVPlanes8() produces the same
             // results.
@@ -493,7 +507,8 @@ final class TJUnitTest {
             yuvBuf.clear(yuvSize);
             TJ.encodeYUVPlanes8(handle2, srcBuf, w, 0, h, pf, yuvPlanes,
                                 yuvStrides);
-            success &= checkBufYUV(yuvBuf, w, h, subsamp, TJ.UNSCALED);
+            success &= checkBufYUV(yuvBuf, w, h, subsamp, TJ.UNSCALED,
+                                   w <= 16 || h <= 16);
             if (success)
               System.out.print("Passed.\n");
             else {
@@ -607,7 +622,7 @@ final class TJUnitTest {
           yuvBuf.clear(yuvSize);
           TJ.decompressToYUV8(handle, jpegBuf, jpegSize, yuvBuf, yuvAlign);
           success = checkBufYUV(yuvBuf, scaledWidth, scaledHeight, subsamp,
-                                sf);
+                                sf, w <= 16 || h <= 16);
 
           // Verify that TJ.tj3DecompressToYUVPlanes8() produces the same
           // results.
@@ -631,7 +646,7 @@ final class TJUnitTest {
           TJ.decompressToYUVPlanes8(handle, jpegBuf, jpegSize, yuvPlanes,
                                     yuvStrides);
           success &= checkBufYUV(yuvBuf, scaledWidth, scaledHeight, subsamp,
-                                 sf);
+                                 sf, w <= 16 || h <= 16);
           if (success)
             System.out.print("Passed.\n");
           else {
@@ -650,7 +665,7 @@ final class TJUnitTest {
             TJ.decodeYUV8(handle2, yuvBuf, yuvAlign, dstBuf, scaledWidth, 0,
                           scaledHeight, pf);
             success = checkBuf(dstBuf, scaledWidth, scaledHeight, pf, subsamp,
-                               sf, bottomUp);
+                               sf, bottomUp, w <= 16 || h <= 16);
 
             // Verify that TJ.tj3DecodeYUVPlanes8() produces the same
             // results.
@@ -673,7 +688,7 @@ final class TJUnitTest {
       }
 
       success &= checkBuf(dstBuf, scaledWidth, scaledHeight, pf, subsamp, sf,
-                          bottomUp);
+                          bottomUp, w <= 16 || h <= 16);
       if (success)
         System.out.print("Passed.\n");
       else {
@@ -697,7 +712,8 @@ final class TJUnitTest {
     TJ.ScalingFactor[] sf = TJ.getScalingFactors(n);
 
     for (int i = 0; i < n.getValue(); i++) {
-      if (subsamp == TJ.SAMP_444 || subsamp == TJ.SAMP_GRAY ||
+      if (w <= 16 || h <= 16 ||
+          subsamp == TJ.SAMP_444 || subsamp == TJ.SAMP_GRAY ||
           ((subsamp == TJ.SAMP_411 || subsamp == TJ.SAMP_441) &&
            sf[i].num == 1 && (sf[i].denom == 2 || sf[i].denom == 1)) ||
           (subsamp != TJ.SAMP_411 && subsamp != TJ.SAMP_441 &&
@@ -1005,8 +1021,8 @@ final class TJUnitTest {
 
     // Validate the actual marker copying behavior.
     long jpegSizeWithoutMarkers = jpegSize.longValue() - app1HeaderSize -
-                                  app2HeaderSize - comHeaderSize -
-                                  markerDataSize * 3;
+                                  app2HeaderSize * 2 - comHeaderSize -
+                                  markerDataSize * 4;
     long dstSize0 = worstCaseSize - TJ.jpegBufSize(w, h, subsamp).longValue() +
                     jpegSizeWithoutMarkers;
     TJ.SizeTReference[] dstSize =
@@ -1039,8 +1055,8 @@ final class TJUnitTest {
 
         // Generate a JPEG image with APP1, APP2 (ICC), and COM markers.
         worstCaseSize = TJ.jpegBufSize(w, h, subsamp).longValue() +
-                        app1HeaderSize + app2HeaderSize + comHeaderSize +
-                        markerDataSize * 3;
+                        app1HeaderSize + app2HeaderSize * 2 + comHeaderSize +
+                        markerDataSize * 4;
         jpegBuf.setValue(TJ.alloc(new TJ.SizeT(worstCaseSize)));
         dstBuf[0].pointer = TJ.alloc(new TJ.SizeT(worstCaseSize));
 
@@ -1052,9 +1068,9 @@ final class TJUnitTest {
           TJ.set(handle, TJ.PARAM_NOREALLOC, 0);
           TJ.set(handle, TJ.PARAM_QUALITY, 100);
           TJ.set(handle, TJ.PARAM_SUBSAMP, subsamp);
-          jpegBuf.getValue().setMemory(0, markerDataSize, (byte)'I');
+          jpegBuf.getValue().setMemory(0, markerDataSize * 2, (byte)'I');
           TJ.setICCProfile(handle, jpegBuf.getValue(),
-                           new TJ.SizeT(markerDataSize));
+                           new TJ.SizeT(markerDataSize * 2));
           jpegSize.setValue(new TJ.SizeT(worstCaseSize));
           if (precision == 8)
             TJ.compress8(handle, srcBuf, w, 0, h, TJ.PF_BGRX, jpegBuf,
@@ -1079,14 +1095,14 @@ final class TJUnitTest {
         byteSwap16(jpegBuf, i, markerDataSize + 2);
         i += 2;
         jpegBuf.getValue().setMemory(i, markerDataSize, (byte)'1');
-        i += markerDataSize;
+        i += (int)markerDataSize;
         // Add COM marker
         jpegBuf.getValue().setByte(i++, (byte)0xFF);
         jpegBuf.getValue().setByte(i++, (byte)0xFE);
         byteSwap16(jpegBuf, i, markerDataSize + 2);
         i += 2;
         jpegBuf.getValue().setMemory(i, markerDataSize, (byte)'C');
-        i += markerDataSize;
+        i += (int)markerDataSize;
         jpegSize.setValue(new TJ.SizeT(jpegSize.longValue() + app1HeaderSize +
                                        comHeaderSize + markerDataSize * 2));
 
@@ -1100,7 +1116,7 @@ final class TJUnitTest {
           TJ.decompressHeader(handle, jpegBuf.getValue(), jpegSize.getValue());
           TJ.getICCProfile(handle, iccBuf, iccSize);
           if (iccBuf.getValue() == null ||
-              iccSize.longValue() != markerDataSize)
+              iccSize.longValue() != markerDataSize * 2)
             throw new Exception("ICC profile was not extracted");
           TJ.free(iccBuf.getValue());  iccBuf.setValue(null);
           checktj3TransformBufSize(handle, jpegBuf, jpegSize, w, h, subsamp,
@@ -1132,8 +1148,8 @@ final class TJUnitTest {
                                    app2HeaderSize, comHeaderSize);
           TJ.set(handle, TJ.PARAM_SAVEMARKERS, 2);
           worstCaseSize = TJ.jpegBufSize(w, h, subsamp).longValue() +
-                          app1HeaderSize + app2HeaderSize + comHeaderSize +
-                          markerDataSize * 3;
+                          app1HeaderSize + app2HeaderSize * 2 + comHeaderSize +
+                          markerDataSize * 4;
           checktj3TransformBufSize(handle, jpegBuf, jpegSize, w, h, subsamp,
                                    dstBuf, xform, worstCaseSize,
                                    markerDataSize, app1HeaderSize,
@@ -1143,11 +1159,11 @@ final class TJUnitTest {
           TJ.decompressHeader(handle, jpegBuf.getValue(), jpegSize.getValue());
           TJ.getICCProfile(handle, iccBuf, iccSize);
           if (iccBuf.getValue() == null ||
-              iccSize.longValue() != markerDataSize)
+              iccSize.longValue() != markerDataSize * 2)
             throw new Exception("ICC profile was not extracted");
           TJ.free(iccBuf.getValue());  iccBuf.setValue(null);
           worstCaseSize = TJ.jpegBufSize(w, h, subsamp).longValue() +
-                          app2HeaderSize + markerDataSize;
+                          app2HeaderSize * 2 + markerDataSize * 2;
           checktj3TransformBufSize(handle, jpegBuf, jpegSize, w, h, subsamp,
                                    dstBuf, xform, worstCaseSize,
                                    markerDataSize, app1HeaderSize,
@@ -1170,7 +1186,7 @@ final class TJUnitTest {
                                    app2HeaderSize, comHeaderSize);
           TJ.set(handle, TJ.PARAM_SAVEMARKERS, 4);
           worstCaseSize = TJ.jpegBufSize(w, h, subsamp).longValue() +
-                          app2HeaderSize + markerDataSize;
+                          app2HeaderSize * 2 + markerDataSize * 2;
           checktj3TransformBufSize(handle, jpegBuf, jpegSize, w, h, subsamp,
                                    dstBuf, xform, worstCaseSize,
                                    markerDataSize, app1HeaderSize,
@@ -1210,7 +1226,7 @@ final class TJUnitTest {
           TJ.decompressHeader(handle, jpegBuf.getValue(), jpegSize.getValue());
           TJ.getICCProfile(handle, iccBuf, iccSize);
           if (iccBuf.getValue() == null ||
-              iccSize.longValue() != markerDataSize)
+              iccSize.longValue() != markerDataSize * 2)
             throw new Exception("ICC profile was not extracted");
           TJ.free(iccBuf.getValue());  iccBuf.setValue(null);
 
@@ -1224,7 +1240,7 @@ final class TJUnitTest {
           TJ.decompressHeader(handle, jpegBuf.getValue(), jpegSize.getValue());
           TJ.getICCProfile(handle, iccBuf, iccSize);
           if (iccBuf.getValue() == null ||
-              iccSize.longValue() != markerDataSize)
+              iccSize.longValue() != markerDataSize * 2)
             throw new Exception("ICC profile was not extracted");
           TJ.free(iccBuf.getValue());  iccBuf.setValue(null);
 
@@ -1338,9 +1354,16 @@ final class TJUnitTest {
       // Verify that reallocation occurs when the destination buffer is
       // pre-allocated but too small and that the destination manager doesn't
       // leak memory when reallocating a pre-allocated destination buffer.
-      jpegBufs[1].pointer = TJ.alloc(new TJ.SizeT(100));
+      //
+      // Subtle point: The buffer size is large enough to ensure that only one
+      // reallocation occurs.  Because the destination manager allocates the
+      // new buffer before freeing the old one, it is guaranteed that the first
+      // reallocation will change the buffer pointer.  After that, however, the
+      // original buffer has been freed, and malloc() might reuse its memory
+      // block under rare circumstances.
+      jpegSizes[1].value.setValue(jpegSizes[0].value.longValue() / 2 + 1);
+      jpegBufs[1].pointer = TJ.alloc(jpegSizes[1].value);
       oldJPEGBufs[1].pointer = jpegBufs[1].pointer;
-      jpegSizes[1].value.setValue(100);
       compress8PR(handle, srcBuf, w, 0, h, TJ.PF_BGRX, jpegBufs[1],
                   jpegSizes[1]);
       if (jpegBufs[1].pointer.equals(oldJPEGBufs[1].pointer))
@@ -1383,15 +1406,14 @@ final class TJUnitTest {
 
       // Verify that the destination manager doesn't leak memory when
       // reallocating pre-allocated destination buffers.
-      TJ.free(jpegBufs[0].pointer);  jpegBufs[0].pointer = null;
-      TJ.free(jpegBufs[1].pointer);  jpegBufs[1].pointer = null;
-
-      jpegSizes[0].value.setValue(100);
-      jpegBufs[0].pointer = oldJPEGBufs[0].pointer =
-        TJ.alloc(jpegSizes[0].value);
-      jpegSizes[1].value.setValue(50);
-      jpegBufs[1].pointer = oldJPEGBufs[1].pointer =
-        TJ.alloc(jpegSizes[1].value);
+      jpegSizes[0].value.setValue(jpegSizes[0].value.longValue() * 3 / 4);
+      oldJPEGBufs[0].pointer = TJ.alloc(jpegSizes[0].value);
+      TJ.free(jpegBufs[0].pointer);
+      jpegBufs[0].pointer = oldJPEGBufs[0].pointer;
+      jpegSizes[1].value.setValue(jpegSizes[1].value.longValue() / 2 + 1);
+      oldJPEGBufs[1].pointer = TJ.alloc(jpegSizes[1].value);
+      TJ.free(jpegBufs[1].pointer);
+      jpegBufs[1].pointer = oldJPEGBufs[1].pointer;
       TJ.transform(handle, jpegSRCBuf, jpegSRCSize, 2, jpegBufs, jpegSizes,
                    xforms);
       if (jpegBufs[0].pointer.equals(oldJPEGBufs[0].pointer) ||
@@ -1666,15 +1688,15 @@ final class TJUnitTest {
           if (ext.equalsIgnoreCase("png")) {
             if (precision <= 8) {
               r = (int)((r * 255 + halfMaxSample) / maxSample);
-              r = (int)((r * ((1 << targetPrecision) - 1) + 127) / 255);
+              r = (r * ((1 << targetPrecision) - 1) + 127) / 255;
               g = (int)((g * 255 + halfMaxSample) / maxSample);
-              g = (int)((g * ((1 << targetPrecision) - 1) + 127) / 255);
+              g = (g * ((1 << targetPrecision) - 1) + 127) / 255;
               b = (int)((b * 255 + halfMaxSample) / maxSample);
-              b = (int)((b * ((1 << targetPrecision) - 1) + 127) / 255);
+              b = (b * ((1 << targetPrecision) - 1) + 127) / 255;
             } else {
-              long rtemp = (long)((r * 65535L + halfMaxSample) / maxSample);
-              long gtemp = (long)((g * 65535L + halfMaxSample) / maxSample);
-              long btemp = (long)((b * 65535L + halfMaxSample) / maxSample);
+              long rtemp = (r * 65535L + halfMaxSample) / maxSample;
+              long gtemp = (g * 65535L + halfMaxSample) / maxSample;
+              long btemp = (b * 65535L + halfMaxSample) / maxSample;
 
               r = (int)((rtemp * ((1 << targetPrecision) - 1) + 32767) /
                         65535);
@@ -2054,10 +2076,20 @@ final class TJUnitTest {
         System.out.print("\n--------------------\n\n");
         doTest(48, 48, FORMATS_RGB, TJ.SAMP_444, "javatest_yuv0");
         doTest(48, 48, FORMATS_RGB, TJ.SAMP_422, "javatest_yuv0");
+        doTest(8, 35, FORMATS_RGB, TJ.SAMP_422, "javatest_yuv0");
+        doTest(4, 39, FORMATS_RGB, TJ.SAMP_422, "javatest_yuv0");
         doTest(48, 48, FORMATS_RGB, TJ.SAMP_420, "javatest_yuv0");
         doTest(48, 48, FORMATS_RGB, TJ.SAMP_440, "javatest_yuv0");
+        doTest(41, 8, FORMATS_RGB, TJ.SAMP_440, "javatest_yuv0");
+        doTest(35, 4, FORMATS_RGB, TJ.SAMP_440, "javatest_yuv0");
         doTest(48, 48, FORMATS_RGB, TJ.SAMP_411, "javatest_yuv0");
+        doTest(16, 39, FORMATS_RGB, TJ.SAMP_411, "javatest_yuv0");
+        doTest(8, 41, FORMATS_RGB, TJ.SAMP_411, "javatest_yuv0");
+        doTest(4, 35, FORMATS_RGB, TJ.SAMP_411, "javatest_yuv0");
         doTest(48, 48, FORMATS_RGB, TJ.SAMP_441, "javatest_yuv0");
+        doTest(39, 16, FORMATS_RGB, TJ.SAMP_441, "javatest_yuv0");
+        doTest(41, 8, FORMATS_RGB, TJ.SAMP_441, "javatest_yuv0");
+        doTest(35, 4, FORMATS_RGB, TJ.SAMP_441, "javatest_yuv0");
         doTest(48, 48, FORMATS_RGB, TJ.SAMP_410, "javatest_yuv0");
         doTest(48, 48, FORMATS_RGB, TJ.SAMP_24, "javatest_yuv0");
         doTest(48, 48, FORMATS_RGB, TJ.SAMP_GRAY, "javatest_yuv0");

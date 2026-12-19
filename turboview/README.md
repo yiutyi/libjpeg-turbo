@@ -1,4 +1,4 @@
-# TurboView 0.2.3
+# TurboView 0.2.4
 
 TurboView is a Windows x64 image viewer built with Rust, GPUI and libjpeg-turbo.
 
@@ -81,9 +81,9 @@ bash turboview/scripts/verify-windows-binary.sh
 
 Diagnostics and automation:
 
-- Logs live in `logs/` next to the exe (`app.log`, `error.log`, `panic.log`, `perf.log`, `tvtrace.log` when `TV_TRACE` is set); `TURBOVIEW_LOG_DIR` overrides the directory.
-- `turboview.exe --smoke-test` opens the window, waits for the first rendered frame (up to 20 s), writes `logs/smoke-ready.txt` with timing and exits; exit code is non-zero if startup/first frame fails.
-- `turboview.exe --version` writes the version to `logs/version.txt` (the GUI subsystem has no console).
+- Logging is off by default: a normal launch creates no `logs/` directory and writes no log files. Set `TURBOVIEW_LOG=1` to enable logs next to the exe (`app.log`, `error.log`, `panic.log`, `perf.log`; `tvtrace.log` when `TV_TRACE` is set). `TURBOVIEW_LOG_DIR` overrides the directory and also enables logging; `TURBOVIEW_LOG=0` forces logging off.
+- `turboview.exe --smoke-test` (explicit diagnostic mode, enables logs for that run) opens the window, waits for the first rendered frame (up to 20 s), writes `logs/smoke-ready.txt` with timing and exits; exit code is non-zero if startup/first frame fails.
+- `turboview.exe --version` (explicit diagnostic mode, enables logs for that run) writes the version to `logs/version.txt` (the GUI subsystem has no console).
 - `powershell -ExecutionPolicy Bypass -File scripts\collect-logs.ps1` packs the logs plus an environment summary into `TurboView-logs-<time>.zip` for bug reports.
 - Pushing a `v*` tag runs `.github/workflows/turboview-windows.yml`, which runs fmt/clippy/unit tests, audits the exe's version resource and DLL import table, runs the smoke test as a required startup/first-frame gate, uploads the portable ZIP plus `.sha256`, and publishes a GitHub Release.
 

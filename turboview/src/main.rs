@@ -300,44 +300,29 @@ struct ImageViewer {
 /// 启动失败：写错误日志、弹可见提示框，然后非零退出。
 /// GUI 子系统没有控制台，否则用户只会看到"什么都没发生"。
 fn fatal_exit(context: &str, detail: &str) -> ! {
-    let log_dir = logging::log_dir();
     let msg = format!("{context}: {detail}");
     logging::error(&msg);
     logging::info("fatal exit");
-    win32::show_error_box(
-        "TurboView 启动失败",
-        &format!("{msg}\n\n日志目录：{}", log_dir.display()),
-    );
+    let body = if logging::enabled() {
+        format!("{msg}\n\n日志目录：{}", logging::log_dir().display())
+    } else {
+        format!("{msg}\n\n日志输出默认关闭；设置环境变量 TURBOVIEW_LOG=1 后重试可生成诊断日志。")
+    };
+    win32::show_error_box("TurboView 启动失败", &body);
     std::process::exit(1);
 }
 
 fn main() {
-    // 日志目录：可执行文件同级 logs/（可用 TURBOVIEW_LOG_DIR 覆盖）。
-    // GUI 子系统没有控制台，panic hook 与启动 trace 统一落盘到 logs/。
-    logging::init();
-    logging::install_panic_hook();
-    logging::info("startup");
-    logging::trace("entry");
-    logging::mark("startup");
-    // 必须第一个调用：PerMonitorV2 DPI 感知。否则 125%+ 缩放的屏幕上
-    // 窗口按 1:1 物理像素渲染，“最大化”只占屏幕左上角一小块。
-    win32::set_per_monitor_dpi_aware();
-    logging::trace("dpi aware");
-    logging::mark("dpi_aware");
-
     let args: Vec<String> = std::env::args().collect();
     let mut smoke_test = false;
+    let mut version_only = false;
     let mut initial_path: Option<PathBuf> = None;
     for arg in args.iter().skip(1) {
         match arg.as_str() {
             "--smoke-test" => smoke_test = true,
             "--version" => {
-                // GUI 子系统无 stdout；--version 写一份版本文件便于自动化读取
-                let _ = std::fs::write(
-                    logging::log_dir().join("version.txt"),
-                    env!("CARGO_PKG_VERSION"),
-                );
-                return;
+                version_only = true;
+                break;
             }
             _ if !arg.starts_with("--") && initial_path.is_none() => {
                 initial_path = Some(PathBuf::from(arg));
@@ -345,6 +330,27 @@ fn main() {
             _ => {}
         }
     }
+    // 日志默认关闭：普通启动不创建 logs/、不写文件。
+    // 只有显式诊断模式（--smoke-test / --version）或设置
+    // TURBOVIEW_LOG / TURBOVIEW_LOG_DIR / TV_TRACE 才开启。
+    logging::init_with_diagnostics(smoke_test || version_only);
+    logging::install_panic_hook();
+    logging::info("startup");
+    logging::trace("entry");
+    logging::mark("startup");
+    if version_only {
+        // GUI 子系统无 stdout；--version 写一份版本文件便于自动化读取
+        let _ = std::fs::write(
+            logging::log_dir().join("version.txt"),
+            env!("CARGO_PKG_VERSION"),
+        );
+        return;
+    }
+    // 必须第一个调用：PerMonitorV2 DPI 感知。否则 125%+ 缩放的屏幕上
+    // 窗口按 1:1 物理像素渲染，“最大化”只占屏幕左上角一小块。
+    win32::set_per_monitor_dpi_aware();
+    logging::trace("dpi aware");
+    logging::mark("dpi_aware");
     if smoke_test {
         let _ = std::fs::remove_file(logging::log_dir().join("smoke-ready.txt"));
     }

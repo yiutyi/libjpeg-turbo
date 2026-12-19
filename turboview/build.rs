@@ -7,7 +7,7 @@ fn main() {
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("windows") {
         return;
     }
-    // libjpeg-turbo 3.2.0 SIMD 静态库由 scripts/build-turbojpeg.bat 构建到
+    // libjpeg-turbo 3.2.2 SIMD 静态库由 scripts/build-turbojpeg.bat 构建到
     // <repo>/build-turbo/turbojpeg-static.lib（NASM AVX2/SSE2 汇编全量编入，
     // WITH_CRT_DLL=OFF 静态 CRT，与 Rust /MT 及 unrar_sys 保持一致）。
     let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));

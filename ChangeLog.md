@@ -50,6 +50,39 @@ example code, so they did not pose a security risk.
 6. libjpeg-turbo's in-tree version of zlib has been upgraded to v1.4, which
 fixes multiple bugs and security issues.
 
+7. Fixed an issue whereby the 4:2:0 merged upsampler read from uninitialized
+memory when decompressing a JPEG image with a height of 8 using a scaling
+factor of 9/8, 11/8, 13/8, or 15/8.  It is conceivable that, under certain rare
+circumstances, this might have caused an out-of-bounds array access when
+decompressing to a 12-bit-per-sample output image, but in practice the issue
+was only detectable with ASan or MSan.
+
+8. Fixed a fully contained buffer overrun in `tj3DecompressToYUV*()`,
+detectable only by ASan, that occurred when attempting to decompress a JPEG
+image with a width less than or equal to 8 using a scaling factor of 1/8.
+
+9. Fixed an issue whereby YCbCr and YCCK lossless JPEG images were generated
+with incorrect Huffman table selectors and thus could not successfully be
+decompressed.
+
+10. `tj3TransformBufSize()` now accounts for the size of all APP2 markers and
+ICC headers if the ICC profile is split across multiple APP2 data segments
+("chunks"), which is the case for profiles larger than 65519 bytes.
+
+11. The PNG reader (which is used by cjpeg and `tj3LoadImage*()`) now rejects
+interlaced PNG images, which are not yet supported.  This addresses an issue
+whereby attempting to use `tj3LoadImage*()` to load an interlaced PNG image
+caused the packed-pixel buffer to contain uninitialized memory.
+
+12. Fixed an issue whereby the two-pass color quantizer (legacy feature) read
+from uninitialized memory when decompressing two scanlines at a time from a
+JPEG image with a vertical sampling factor of 4 to an output image with a
+height 1 less than a multiple of 4.  It is conceivable that, under certain rare
+circumstances, this might have caused an out-of-bounds array access when
+decompressing a 12-bit-per-sample JPEG image with the aforementioned
+specifications.  In practice, however, the issue was only detectable with ASan
+or MSan.
+
 
 3.2.1
 =====

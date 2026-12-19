@@ -1,16 +1,21 @@
 //! 运行日志：把启动/运行事件和 panic 写进 `logs/` 目录。
 //!
-//! 日志目录选择顺序：
+//! 默认关闭：普通启动不会创建 `logs/`，也不会写任何日志文件。
+//! 开启方式：
+//! - 环境变量 `TURBOVIEW_LOG=1`（显式设为 `0`/`false` 可强制关闭）
+//! - 设置 `TURBOVIEW_LOG_DIR`（同时覆盖日志目录）
+//! - 设置 `TV_TRACE`（写入启动耗时探针 `tvtrace.log`）
+//! - `--smoke-test` / `--version` 等显式诊断模式会自动开启
+//!
+//! 开启后日志目录选择顺序：
 //! 1. 环境变量 `TURBOVIEW_LOG_DIR`（测试或便携部署可覆盖）
 //! 2. 可执行文件同级的 `logs/`（便携包目录结构，发布后 logs 目录见内容）
 //! 3. 系统临时目录下的 `turboview-logs/`
-//!
-//! `TV_TRACE` 环境变量开启启动耗时探针（写入 `logs/tvtrace.log`）；
-//! 未开启时 `trace` 只做一次环境变量查询，零文件 IO。
 
 use std::fs::OpenOptions;
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock};
 use std::time::Instant;
 
@@ -20,8 +25,36 @@ static TRACE_ON: OnceLock<bool> = OnceLock::new();
 static FIRST_FRAME_MS: OnceLock<f64> = OnceLock::new();
 static FIRST_DECODE_MS: OnceLock<f64> = OnceLock::new();
 static WRITE_LOCK: Mutex<()> = Mutex::new(());
+static ENABLED: AtomicBool = AtomicBool::new(false);
+
+/// 判断环境变量是否开启日志；`TURBOVIEW_LOG=0/false/no/off` 显式关闭。
+fn env_enables_logs() -> bool {
+    if let Some(value) = std::env::var_os("TURBOVIEW_LOG") {
+        let lower = value.to_string_lossy().trim().to_ascii_lowercase();
+        if matches!(lower.as_str(), "0" | "false" | "no" | "off") {
+            return false;
+        }
+        if !lower.is_empty() {
+            return true;
+        }
+    }
+    std::env::var_os("TURBOVIEW_LOG_DIR").is_some() || std::env::var_os("TV_TRACE").is_some()
+}
+
+fn resolve_log_dir() -> PathBuf {
+    if let Some(dir) = std::env::var_os("TURBOVIEW_LOG_DIR") {
+        return PathBuf::from(dir);
+    }
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(parent) = exe.parent() {
+            return parent.join("logs");
+        }
+    }
+    std::env::temp_dir().join("turboview-logs")
+}
 
 /// 决定日志目录（并尽力创建）。不保证可写；写入失败时由调用方降级。
+/// 仅在日志已启用时才会调用。
 pub fn default_log_dir() -> PathBuf {
     if let Some(dir) = std::env::var_os("TURBOVIEW_LOG_DIR") {
         let dir = PathBuf::from(dir);
@@ -29,8 +62,8 @@ pub fn default_log_dir() -> PathBuf {
         return dir;
     }
     if let Ok(exe) = std::env::current_exe() {
-        if let Some(dir) = exe.parent() {
-            let dir = dir.join("logs");
+        if let Some(parent) = exe.parent() {
+            let dir = parent.join("logs");
             if std::fs::create_dir_all(&dir).is_ok() {
                 return dir;
             }
@@ -41,19 +74,39 @@ pub fn default_log_dir() -> PathBuf {
     dir
 }
 
-/// 初始化日志目录与计时起点。幂等，可在 `main` 最开头调用。
-pub fn init() -> &'static PathBuf {
-    let dir = LOG_DIR.get_or_init(default_log_dir);
-    if START.set(Instant::now()).is_ok() {
-        // 每次启动重置性能计时文件，只保留本次运行的阶段耗时。
-        let _ = std::fs::write(dir.join("perf.log"), "");
+/// 初始化计时起点；日志默认关闭，只有环境变量或显式诊断模式才会创建目录。
+/// `force` 用于 `--smoke-test` / `--version` 这类明确需要落盘诊断的入口。
+pub fn init_with_diagnostics(force: bool) {
+    let _ = START.set(Instant::now());
+    let enabled = force || env_enables_logs();
+    ENABLED.store(enabled, Ordering::Relaxed);
+    if !enabled {
+        return;
     }
-    dir
+    let dir = LOG_DIR.get_or_init(default_log_dir);
+    // 每次启动重置性能计时文件，只保留本次运行的阶段耗时。
+    let _ = std::fs::write(dir.join("perf.log"), "");
 }
 
-/// 当前日志目录；未初始化时使用 `default_log_dir()` 的结果。
+/// 兼容旧调用：按环境变量决定是否开启日志（默认关闭）。
+pub fn init() {
+    init_with_diagnostics(false);
+}
+
+/// 当前是否开启日志输出。
+pub fn enabled() -> bool {
+    ENABLED.load(Ordering::Relaxed)
+}
+
+/// 当前日志目录；未初始化且日志关闭时只返回路径，不创建目录。
 pub fn log_dir() -> PathBuf {
-    LOG_DIR.get_or_init(default_log_dir).clone()
+    if let Some(dir) = LOG_DIR.get() {
+        return dir.clone();
+    }
+    if enabled() {
+        return LOG_DIR.get_or_init(default_log_dir).clone();
+    }
+    resolve_log_dir()
 }
 
 fn append(file: &Path, content: &str) -> bool {
@@ -66,23 +119,32 @@ fn append(file: &Path, content: &str) -> bool {
         .is_ok()
 }
 
-/// 追加一行运行日志到 `logs/app.log`。写入失败时静默忽略。
+/// 追加一行运行日志到 `logs/app.log`。日志关闭或写入失败时静默忽略。
 pub fn info(msg: &str) {
+    if !enabled() {
+        return;
+    }
     let file = log_dir().join("app.log");
     let line = format!("[{:>8.2} ms] {}\n", elapsed_ms(), msg.replace('\n', " "));
     let _ = append(&file, &line);
 }
 
-/// 写入错误日志到 `logs/error.log`。
+/// 写入错误日志到 `logs/error.log`。日志关闭时静默忽略。
 pub fn error(msg: &str) {
+    if !enabled() {
+        return;
+    }
     let file = log_dir().join("error.log");
     let line = format!("[{:>8.2} ms] {}\n", elapsed_ms(), msg.replace('\n', " "));
     let _ = append(&file, &line);
 }
 
 /// 安装 panic hook：把 panic 信息与 backtrace 追加到 `logs/panic.log`。
-/// GUI 子系统没有控制台，这是崩溃后唯一可查的现场。
+/// 仅在日志开启时安装；日志默认关闭时不做任何文件写入。
 pub fn install_panic_hook() {
+    if !enabled() {
+        return;
+    }
     std::panic::set_hook(Box::new(|info| {
         let text = format!(
             "[PANIC] {info}\n[BACKTRACE] {}\n",
@@ -96,24 +158,27 @@ pub fn install_panic_hook() {
     }));
 }
 
-/// `TV_TRACE` 是否开启（只查一次环境变量）。
+/// `TV_TRACE` 是否开启（需日志已启用；只查一次环境变量）。
 pub fn trace_enabled() -> bool {
-    *TRACE_ON.get_or_init(|| std::env::var_os("TV_TRACE").is_some())
+    enabled() && *TRACE_ON.get_or_init(|| std::env::var_os("TV_TRACE").is_some())
 }
 
 fn elapsed_ms() -> f64 {
     START.get_or_init(Instant::now).elapsed().as_secs_f64() * 1000.0
 }
 
-/// 从 `logging::init()` 起算的毫秒数（供 smoke 测试/性能输出使用）。
+/// 从 `logging::init_with_diagnostics()` 起算的毫秒数（供 smoke 测试/性能输出使用）。
 pub fn now_ms() -> f64 {
     elapsed_ms()
 }
 
-/// 写入一条性能计时到 `logs/perf.log`（始终开启，文件很小，每次启动重置）。
-/// 用于在真实 Windows 上测量平台初始化、建窗、首帧、首图解码等阶段耗时。
+/// 写入一条性能计时到 `logs/perf.log`（日志开启时写入，每次启动重置）。
+/// 仍然计算耗时返回给调用方，便于 smoke 测试在无日志时使用。
 pub fn mark(label: &str) -> f64 {
     let ms = elapsed_ms();
+    if !enabled() {
+        return ms;
+    }
     let line = format!("[{:>9.2} ms] {}\n", ms, label.replace('\n', " "));
     let _ = append(&log_dir().join("perf.log"), &line);
     ms
@@ -146,7 +211,7 @@ pub fn first_decode_ms() -> Option<f64> {
     FIRST_DECODE_MS.get().copied()
 }
 
-/// 启动耗时探针：仅在 `TV_TRACE` 环境变量存在时写入 `logs/tvtrace.log`。
+/// 启动耗时探针：仅在日志启用且 `TV_TRACE` 环境变量存在时写入 `logs/tvtrace.log`。
 pub fn trace(msg: &str) {
     if !trace_enabled() {
         return;
@@ -154,4 +219,40 @@ pub fn trace(msg: &str) {
     let file = log_dir().join("tvtrace.log");
     let line = format!("{:>8.2} ms  {}\n", elapsed_ms(), msg);
     let _ = append(&file, &line);
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn default_logging_is_off_and_writes_nothing() {
+        if std::env::var_os("TURBOVIEW_LOG").is_some()
+            || std::env::var_os("TURBOVIEW_LOG_DIR").is_some()
+            || std::env::var_os("TV_TRACE").is_some()
+        {
+            return;
+        }
+        let dir = super::resolve_log_dir();
+        let existed = dir.exists();
+        super::init_with_diagnostics(false);
+        assert!(!super::enabled());
+        let marker = "__turboview_default_off_test__";
+        super::info(marker);
+        super::error(marker);
+        super::mark(marker);
+        super::trace(marker);
+        if !existed {
+            assert!(
+                !dir.exists(),
+                "logging must be off by default: {}",
+                dir.display()
+            );
+        }
+        for name in ["app.log", "error.log", "perf.log", "tvtrace.log"] {
+            let content = std::fs::read_to_string(dir.join(name)).unwrap_or_default();
+            assert!(
+                !content.contains(marker),
+                "{name} was written with logging off"
+            );
+        }
+    }
 }

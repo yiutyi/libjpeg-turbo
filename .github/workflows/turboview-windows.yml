@@ -130,6 +130,24 @@ jobs:
           "$hash  TurboView-windows-x64.zip" | Set-Content -Path "dist/TurboView-windows-x64.zip.sha256" -Encoding ascii
           Write-Host "SHA256: $hash"
 
+      - name: Verify default launch creates no logs
+        working-directory: turboview
+        run: |
+          $exe = (Resolve-Path "target/x86_64-pc-windows-msvc/release/turboview.exe").Path
+          $logDir = Join-Path (Split-Path $exe) "logs"
+          if (Test-Path $logDir) { Remove-Item $logDir -Recurse -Force }
+          $p = Start-Process -FilePath $exe -PassThru -WorkingDirectory (Split-Path $exe)
+          Start-Sleep -Seconds 3
+          $p.Refresh()
+          if ($p.HasExited) { throw "default launch exited unexpectedly with code $($p.ExitCode)" }
+          try { $p.Kill() } catch {}
+          if (Test-Path $logDir) {
+            Write-Host "unexpected logs directory contents:"
+            Get-ChildItem $logDir -Force | ForEach-Object { Write-Host $_.Name }
+            throw "logging must be off by default (logs directory was created)"
+          }
+          Write-Host "default launch created no logs directory"
+
       - name: Smoke test (startup + first frame)
         id: smoke
         working-directory: turboview

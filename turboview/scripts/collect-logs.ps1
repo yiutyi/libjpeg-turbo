@@ -1,4 +1,5 @@
 # 收集 TurboView 运行日志，打成 zip 便于反馈问题。
+# 提示：日志默认关闭；请先设置 TURBOVIEW_LOG=1 运行程序一次，或用 --smoke-test 生成日志。
 # 用法（在 exe 所在目录或任意位置）：
 #   powershell -ExecutionPolicy Bypass -File scripts\collect-logs.ps1
 #   powershell -ExecutionPolicy Bypass -File scripts\collect-logs.ps1 -ExePath D:\apps\TurboView\turboview.exe
@@ -13,7 +14,7 @@ $exeDir = Split-Path -Parent ([System.IO.Path]::GetFullPath($ExePath))
 $exeName = Split-Path -Leaf $ExePath
 $logDir = Join-Path $exeDir "logs"
 if (-not (Test-Path $logDir)) {
-    Write-Warning "未找到日志目录: $logDir（程序尚未运行过？）"
+    Write-Warning "未找到日志目录: $logDir（日志默认关闭：请设置 TURBOVIEW_LOG=1 运行一次，或用 --smoke-test）"
     New-Item -ItemType Directory -Force -Path $logDir | Out-Null
 }
 if ([string]::IsNullOrWhiteSpace($OutDir)) { $OutDir = $exeDir }

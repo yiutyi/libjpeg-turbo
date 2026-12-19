@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.2.4
+
+- Logging: disabled by default. Normal launches no longer create `logs/` or write any log/diagnostic files; enable explicitly with `TURBOVIEW_LOG=1` (or by setting `TURBOVIEW_LOG_DIR` / `TV_TRACE`). `TURBOVIEW_LOG=0` forces logging off; `--smoke-test` and `--version` enable logging for that diagnostic run. Startup failure dialogs now show how to enable logs when logging is off.
+- libjpeg-turbo: synced the root library sources to upstream release 3.2.2 (2026-12-17) from the fork's 3.2.2 development baseline, bringing in the 25 upstream commits (merged-upsampler/two-pass-quantizer uninitialized-read fixes, `tj3DecompressToYUV*()` buffer-overrun fix, `tj3TransformBufSize()` ICC APP2 accounting, lossless JPEG Huffman fixes, rejection of unsupported interlaced PNGs, plus MIPS64/RISC-V64 SIMD and test updates). TurboView changes remain isolated under `turboview/`.
+
 ## 0.2.3
 
 - Fix Windows startup crash (`0xC000001D`, `STATUS_ILLEGAL_INSTRUCTION`) that occurred before `main()` and logging initialization on CPUs without AVX2: native static libraries are now built for the x86-64 SSE2 baseline. Unrar's static CRC table constructor (`CallInitCRC -> InitCRC32`) no longer contains AVX2/YMM instructions; AES/SSSE3/AVX2 paths remain enabled only behind runtime CPU detection.
