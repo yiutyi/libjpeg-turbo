@@ -40,7 +40,7 @@ if errorlevel 1 (
 )
 where ninja >nul 2>nul
 if errorlevel 1 (
-  echo [ERROR] ninja not found in PATH. Install Ninja (Visual Studio's CMake component also ships it).
+  echo [ERROR] ninja not found in PATH. Install Ninja or use Visual Studio's CMake component.
   exit /b 1
 )
 rem Use the vendored NASM when present so CI and fresh checkouts do not need a
@@ -49,7 +49,7 @@ set "VENDORED_NASM=%REPO%\turboview\third-party\nasm\nasm-2.16.03"
 if exist "%VENDORED_NASM%\nasm.exe" set "PATH=%VENDORED_NASM%;%PATH%"
 where nasm >nul 2>nul
 if errorlevel 1 (
-  echo [ERROR] nasm not found in PATH. Install NASM (e.g. winget install NASM.NASM) or keep the vendored copy at "%VENDORED_NASM%".
+  echo [ERROR] nasm not found in PATH. Install NASM or keep the vendored copy at "%VENDORED_NASM%".
   exit /b 1
 )
 
