@@ -1,0 +1,28 @@
+#!/bin/sh
+# Safe clang-cl wrapper for Linux -> Windows cross builds with cargo-xwin.
+#
+# Keep generic C/C++ at the x86-64 SSE2 baseline. Enabling AVX2 globally makes
+# unrar's static CRC table constructor (CallInitCRC -> InitCRC32) run AVX2
+# instructions before main(); CPUs without AVX2 then die with
+# STATUS_ILLEGAL_INSTRUCTION (0xC000001D) before any log directory is created.
+#
+# Only unrar translation units with explicit runtime CPU detection receive the
+# narrow extra instruction-set features they need.
+CLANG_REAL="${TV_CLANG_REAL:-/usr/bin/clang-14}"
+
+extra=""
+for arg in "$@"; do
+    case "$arg" in
+        *rijndael.cpp)
+            extra="-Xclang -target-feature -Xclang +aes"
+            ;;
+        *blake2s.cpp|*rs16.cpp)
+            extra="-Xclang -target-feature -Xclang +ssse3"
+            ;;
+    esac
+done
+
+# Word splitting of $extra is intentional: it expands to clang -Xclang pairs.
+exec "$CLANG_REAL" --driver-mode=cl \
+    -D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH -fmsc-version=1941 \
+    $extra "$@"

@@ -2,6 +2,11 @@ use std::path::PathBuf;
 use std::process::Command;
 
 fn main() {
+    // turbo 模块和 libjpeg-turbo 静态库只用于 Windows 目标；其他平台仅运行
+    // 跨平台纯逻辑单元测试，不应要求提前生成 turbojpeg-static.lib。
+    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("windows") {
+        return;
+    }
     // libjpeg-turbo 3.2.0 SIMD 静态库由 scripts/build-turbojpeg.bat 构建到
     // <repo>/build-turbo/turbojpeg-static.lib（NASM AVX2/SSE2 汇编全量编入，
     // WITH_CRT_DLL=OFF 静态 CRT，与 Rust /MT 及 unrar_sys 保持一致）。

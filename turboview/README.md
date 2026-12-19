@@ -1,4 +1,4 @@
-# TurboView 0.2.2
+# TurboView 0.2.3
 
 TurboView is a Windows x64 image viewer built with Rust, GPUI and libjpeg-turbo.
 
@@ -52,7 +52,7 @@ Prerequisites (Windows x64):
 
 - Rust stable (edition 2024 requires Rust 1.85 or newer) with the `x86_64-pc-windows-msvc` target
 - Visual Studio Build Tools with the "Desktop development with C++" workload (MSVC + Windows SDK, provides `rc.exe`)
-- CMake, Ninja and NASM on `PATH`
+- CMake and Ninja on `PATH` (a global NASM works too; otherwise the vendored copy under `turboview\third-party\nasm\nasm-2.16.03` is used automatically)
 
 Steps (run from the libjpeg-turbo checkout root, the parent of `turboview/`):
 
@@ -67,6 +67,17 @@ The app is produced at `turboview\target\release\turboview.exe`.
 `build.rs` also accepts `TURBOJPEG_LIB_DIR` to point at a prebuilt `turbojpeg-static.lib` directory.
 It embeds the application icon and a `VERSIONINFO` resource (ProductName, FileVersion, ProductVersion) from `Cargo.toml`.
 Missing `assets\turboview.ico` or `rc.exe` only produce build warnings; the exe is built without the icon/version resource.
+
+### Cross-compiling from Linux
+
+Prerequisites: `clang-14`, `lld-14`, `llvm-14` (`llvm-lib`, `llvm-rc`, `llvm-mt`), `nasm`, `cmake`, `ninja`, the Rust `x86_64-pc-windows-msvc` target, and `cargo-xwin`.
+
+```bash
+bash turboview/scripts/build-windows-cross.sh
+bash turboview/scripts/verify-windows-binary.sh
+```
+
+`build-windows-cross.sh` uses `turboview/scripts/xwin/clang-cl`, which keeps generic C/C++ at the x86-64 SSE2 baseline and only enables `+aes`/`+ssse3` for unrar's runtime-dispatched translation units. Never pass a global `/arch:AVX2` to the wrapper: unrar's static CRC table constructor runs before `main()` and would crash with `STATUS_ILLEGAL_INSTRUCTION` on CPUs without AVX2. `verify-windows-binary.sh` scans `libunrar.a` and non-SIMD libjpeg-turbo objects to catch regressions.
 
 Diagnostics and automation:
 

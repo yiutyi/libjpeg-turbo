@@ -7,10 +7,18 @@ on:
     tags: ["v*"]
     paths:
       - "turboview/**"
+      - "CMakeLists.txt"
+      - "cmakescripts/**"
+      - "src/**"
+      - "simd/**"
       - ".github/workflows/turboview-windows.yml"
   pull_request:
     paths:
       - "turboview/**"
+      - "CMakeLists.txt"
+      - "cmakescripts/**"
+      - "src/**"
+      - "simd/**"
       - ".github/workflows/turboview-windows.yml"
   workflow_dispatch:
 
@@ -52,6 +60,10 @@ jobs:
             turboview/target
           key: ${{ runner.os }}-cargo-${{ hashFiles('turboview/Cargo.lock') }}
           restore-keys: ${{ runner.os }}-cargo-
+
+      - name: Add vendored NASM to PATH
+        run: |
+          "$env:GITHUB_WORKSPACE\turboview\third-party\nasm\nasm-2.16.03" >> $env:GITHUB_PATH
 
       - name: Build libjpeg-turbo static library
         shell: cmd

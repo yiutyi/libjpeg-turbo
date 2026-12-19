@@ -38,10 +38,7 @@ fn main() {
         .get(1)
         .cloned()
         .unwrap_or_else(|| "../testimages/testorig.jpg".to_string());
-    let iters: usize = args
-        .get(2)
-        .and_then(|s| s.parse().ok())
-        .unwrap_or(20);
+    let iters: usize = args.get(2).and_then(|s| s.parse().ok()).unwrap_or(20);
 
     let path = Path::new(&path);
     let file_size = std::fs::metadata(path).map(|m| m.len()).unwrap_or(0) as usize;

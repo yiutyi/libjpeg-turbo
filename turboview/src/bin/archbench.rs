@@ -90,10 +90,17 @@ fn main() {
         use std::fs::File;
         let t = Instant::now();
         let file = File::open(path).unwrap();
-        println!("File::open:            {:8.2} ms", t.elapsed().as_secs_f64() * 1000.0);
+        println!(
+            "File::open:            {:8.2} ms",
+            t.elapsed().as_secs_f64() * 1000.0
+        );
         let t = Instant::now();
         let zip = zip::ZipArchive::new(file).unwrap();
-        println!("ZipArchive::new:       {:8.2} ms ({} 条目)", t.elapsed().as_secs_f64() * 1000.0, zip.len());
+        println!(
+            "ZipArchive::new:       {:8.2} ms ({} 条目)",
+            t.elapsed().as_secs_f64() * 1000.0,
+            zip.len()
+        );
         let t = Instant::now();
         let mut n = 0usize;
         for i in 0..zip.len() {
@@ -105,7 +112,10 @@ fn main() {
                 }
             }
         }
-        println!("by_index_data 循环:    {:8.2} ms ({n} jpg)", t.elapsed().as_secs_f64() * 1000.0);
+        println!(
+            "by_index_data 循环:    {:8.2} ms ({n} jpg)",
+            t.elapsed().as_secs_f64() * 1000.0
+        );
         return;
     }
 
@@ -119,11 +129,7 @@ fn main() {
         }
     };
     let list_ms = t0.elapsed().as_secs_f64() * 1000.0;
-    println!(
-        "列表: {} 张图片, 耗时 {:.2} ms",
-        names.len(),
-        list_ms
-    );
+    println!("列表: {} 张图片, 耗时 {:.2} ms", names.len(), list_ms);
     for (i, n) in names.iter().enumerate() {
         println!("  [{i}] {n}");
     }
@@ -180,10 +186,7 @@ fn main() {
         let ext = name.rsplit('.').next().unwrap_or("").to_ascii_lowercase();
         match decode_bytes(&bytes, &ext) {
             Ok((w, h)) => println!("  [{i}] {name}: {w}x{h}, {} KB, ok", bytes.len() / 1024),
-            Err(e) => println!(
-                "  [{i}] {name}: {} KB, 解码失败: {e:#}",
-                bytes.len() / 1024
-            ),
+            Err(e) => println!("  [{i}] {name}: {} KB, 解码失败: {e:#}", bytes.len() / 1024),
         }
     }
     let ms = t_all.elapsed().as_secs_f64() * 1000.0;

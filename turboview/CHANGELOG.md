@@ -1,6 +1,10 @@
 # Changelog
 
-## Unreleased
+## 0.2.3
+
+- Fix Windows startup crash (`0xC000001D`, `STATUS_ILLEGAL_INSTRUCTION`) that occurred before `main()` and logging initialization on CPUs without AVX2: native static libraries are now built for the x86-64 SSE2 baseline. Unrar's static CRC table constructor (`CallInitCRC -> InitCRC32`) no longer contains AVX2/YMM instructions; AES/SSSE3/AVX2 paths remain enabled only behind runtime CPU detection.
+- Build/CI: `scripts/build-turbojpeg.bat` falls back to the vendored NASM under `third-party/nasm/nasm-2.16.03`; `turboview-windows.yml` exports the vendored NASM path, triggers on libjpeg-turbo build inputs (`CMakeLists.txt`, `cmakescripts/**`, `src/**`, `simd/**`), and runs the Windows smoke test.
+- Cross-compiling: added `scripts/xwin/clang-cl`, `scripts/build-windows-cross.sh`, and `scripts/verify-windows-binary.sh` to make Linux→Windows builds reproducible and reject AVX2 instructions in unrar or non-SIMD libjpeg-turbo objects.
 
 - Release: `build.rs` embeds a Windows `VERSIONINFO` resource (ProductName/FileVersion/ProductVersion); CI now verifies the resource and rejects dynamic VC++/ICU imports, publishes a SHA256SUMS file, and creates a GitHub Release for `v*` tags.
 - Vendoring: `third-party/zed` is pruned from 84MB (4300+ files) to the 13 crates reachable from `gpui`/`gpui_windows` (6.4MB, 348 files); all local patches are recorded in `third-party/patches/` and described in `PATCHES.md`, with `scripts/verify-patches.sh` run by CI. `unrar_sys` is vendored under `third-party/unrar_sys` so the Linux→Windows cross-compile fix no longer lives in `~/.cargo/registry`.
@@ -13,7 +17,7 @@
 - Logging: panic hook and `TV_TRACE` startup probe now write to the `logs/` directory (`TURBOVIEW_LOG_DIR` overrides), plus `logs/app.log` / `logs/error.log` helpers.
 - Add archive unit tests (zip listing/extraction round-trip, unsafe names, size cap); total library tests 25.
 - Code structure: split `main.rs` (4090 lines) into `main.rs` (entry + state), `app.rs`, `decode.rs`, `icons.rs`, `sidebar.rs`, `view.rs`, `vpath.rs`; library modules are cfg-gated by platform so cross-platform tests can run on any host.
-- Docs: sync README version to 0.2.2, document build steps and correct keyboard shortcuts; fix compiler/clippy warnings.
+- Docs: document build steps and correct keyboard shortcuts; fix compiler/clippy warnings.
 ## 0.2.2
 
 - True fullscreen via GPUI (title bar hidden, fills the physical display); ESC / F / top-right X all exit and restore the sidebar.
