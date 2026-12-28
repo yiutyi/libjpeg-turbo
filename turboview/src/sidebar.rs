@@ -15,13 +15,14 @@ impl ImageViewer {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let row_count = self.tree.rows().len();
-        // 当前图片所在目录（选中行高亮）
-        let selected = self
-            .current_path()
+        // 当前图片所在目录（压缩包条目定位到压缩包所在目录；选中行高亮）
+        let current_real = self.current_path().map(real_path);
+        let selected = current_real
+            .as_deref()
             .and_then(|p| p.parent())
             .and_then(|d| self.tree.lookup(d));
-        let current_dir = self
-            .current_path()
+        let current_dir = current_real
+            .as_deref()
             .and_then(|p| p.parent())
             .map(|d| d.display().to_string())
             .or_else(|| self.tree.root_path().map(|d| d.display().to_string()));

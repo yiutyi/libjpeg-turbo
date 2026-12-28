@@ -197,6 +197,42 @@ impl Render for ImageViewer {
                     .into_any_element(),
             );
         }
+        // 动态 GIF 播放/暂停：仅当前图有动画帧时出现，点击或按 A 切换。
+        if self
+            .animation
+            .as_ref()
+            .is_some_and(|anim| anim.frames.len() > 1)
+        {
+            let playing = self.animate_playing;
+            badges.push(
+                div()
+                    .id("toggle-animation")
+                    .h(px(18.0))
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .justify_center()
+                    .px_1()
+                    .rounded_sm()
+                    .bg(if playing {
+                        colors.selected
+                    } else {
+                        colors.container
+                    })
+                    .text_xs()
+                    .text_color(colors.text)
+                    .cursor_pointer()
+                    .hover(|s| s.opacity(0.85))
+                    .child(if playing { "⏸" } else { "▶" })
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|this, _: &MouseDownEvent, _w, cx| {
+                            this.toggle_animation(cx);
+                        }),
+                    )
+                    .into_any_element(),
+            );
+        }
         // 随机模式开关：常驻显示（开/关都可见），点击即切换。
         // 开启时用正常图标色，关闭时降到 disabled 色；无任何背景色块。
         badges.push(
@@ -582,6 +618,7 @@ impl Render for ImageViewer {
             .on_action(cx.listener(Self::on_zoom_fit))
             .on_action(cx.listener(Self::on_toggle_fast))
             .on_action(cx.listener(Self::on_toggle_sidebar))
+            .on_action(cx.listener(Self::on_toggle_animation))
             .on_action(cx.listener(Self::on_toggle_theme))
             .on_action(cx.listener(Self::on_refresh_tree))
             .on_action(cx.listener(Self::on_toggle_fullscreen))

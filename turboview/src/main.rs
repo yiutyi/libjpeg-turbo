@@ -68,6 +68,7 @@ actions!(
         ZoomFit,
         ToggleFastMode,
         ToggleSidebar,
+        ToggleAnimation,
         RandomImage,
         ToggleSlideshow,
         ToggleFullscreen,
@@ -161,6 +162,20 @@ impl CacheEntry {
     fn bytes(&self) -> usize {
         self.width as usize * self.height as usize * 4
     }
+}
+
+/// 动图的一帧（已上传为 GPU 纹理）
+struct AnimFrame {
+    render: Arc<RenderImage>,
+    width: u32,
+    height: u32,
+}
+
+/// 当前图是动态 GIF 时的帧序列与播放游标（仅当前图持有，不进 LRU 缓存）
+struct LoadedAnimation {
+    frames: Vec<AnimFrame>,
+    delays_ms: Vec<u32>,
+    frame_index: usize,
 }
 
 /// ROI 渐进重解码覆盖层：当前图的一个 1/1 原始分辨率区域
@@ -263,8 +278,20 @@ struct ImageViewer {
     roi_gen: u64,
     /// 是否有 ROI 解码在途（仅用于避免无谓重发；不阻塞新请求）
     roi_inflight: bool,
+    /// 当前图的动态 GIF 帧序列（无动画/静态图为 None）
+    animation: Option<LoadedAnimation>,
+    /// 动图是否自动播放（A 键或状态栏徽标切换；跨图保持此偏好）
+    animate_playing: bool,
+    /// 动图解码请求代际：切图/重置后旧结果丢弃
+    animation_load_gen: u64,
+    /// 动图播放循环代际：暂停/切图后旧定时循环退出
+    animation_play_gen: u64,
+    /// 正在解码动图的路径（避免同一路径重复派发）
+    animation_target: Option<PathBuf>,
     /// 状态栏操作反馈（复制/删除等），切图时清除
     note: Option<String>,
+    /// 直接打开的压缩包（浏览范围限定在包内）；目录内联展开浏览时为 None
+    archive_scope: Option<PathBuf>,
     /// 压缩包浏览信息（"📦 包名 › N 张"），跟随当前图：在包内才显示
     archive_info: Option<String>,
     /// 已内联展开的压缩包：其条目已插入到 `images` 里紧跟其后
@@ -498,6 +525,7 @@ fn main() {
             KeyBinding::new("f", ToggleFullscreen, None),
             KeyBinding::new("shift-f", ToggleFastMode, None),
             KeyBinding::new("b", ToggleSidebar, None),
+            KeyBinding::new("a", ToggleAnimation, None),
             KeyBinding::new("t", ToggleTheme, None),
             KeyBinding::new("f5", RefreshTree, None),
             KeyBinding::new("r", RandomImage, None),

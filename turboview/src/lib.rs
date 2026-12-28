@@ -3,6 +3,7 @@
 //! 跨平台模块（archive / dirtree / scheduler / task / logging）可在任意主机上
 //! 运行 `cargo test --lib`；Windows 专用模块仅在 Windows 目标下编译。
 
+pub mod animation;
 pub mod archive;
 pub mod dirtree;
 pub mod limits;

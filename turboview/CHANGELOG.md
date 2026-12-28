@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.5
+
+- Animated GIF: decode all composited frames with per-frame delays, autoplay by default, and pause/resume with `A` or the clickable status-bar badge (`⏸`/`▶`). Frames are resized to the current viewport-based decode limit; guard rails cap animations at 300 frames, a 64 MP source canvas and 64 MB of frame pixels. Oversized or invalid animations fall back to the static first frame. Only the current image's animation is decoded; prefetch/cache still keep single frames.
+- Archive browsing: opening a ZIP/7z/RAR directly now confines the image list to that archive, so next/previous, random mode and slideshow stay inside the package instead of merging the containing directory's images or expanding the archive twice. Sidebar directory clicks leave archive scope and open the chosen directory; archive entries highlight their containing folder in the sidebar. In normal directory browsing, archive entries still expand inline and can be traversed image by image.
+- Tests: added 9 cross-platform animation decoder/limit tests (45 library tests total on host).
+
 ## 0.2.4
 
 - Logging: disabled by default. Normal launches no longer create `logs/` or write any log/diagnostic files; enable explicitly with `TURBOVIEW_LOG=1` (or by setting `TURBOVIEW_LOG_DIR` / `TV_TRACE`). `TURBOVIEW_LOG=0` forces logging off; `--smoke-test` and `--version` enable logging for that diagnostic run. Startup failure dialogs now show how to enable logs when logging is off.

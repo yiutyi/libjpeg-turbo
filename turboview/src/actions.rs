@@ -178,6 +178,16 @@ impl ImageViewer {
         cx.notify();
     }
 
+    /// A 键：暂停/继续当前动态 GIF（静态图无操作）
+    pub(crate) fn on_toggle_animation(
+        &mut self,
+        _: &ToggleAnimation,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.toggle_animation(cx);
+    }
+
     pub(crate) fn on_toggle_sidebar(
         &mut self,
         _: &ToggleSidebar,

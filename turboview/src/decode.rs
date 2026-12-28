@@ -106,6 +106,29 @@ pub(crate) fn decode_archive_entry(
     decode_bytes(&bytes, ext.as_deref(), fast, max_dim, extract_ms)
 }
 
+/// 当前图为 GIF 时额外解码完整动画帧序列（仅在当前图落地后调用，
+/// 预取邻图仍只解首帧，避免动图帧占满缓存/内存）。
+pub(crate) fn decode_animation_any(
+    path: &Path,
+    max_dim: u32,
+) -> Result<Option<turboview::animation::Animation>> {
+    if !turboview::animation::is_gif_path(path) {
+        return Ok(None);
+    }
+    if let Some((archive, entry)) = split_virtual(path) {
+        // 与普通压缩包条目解码共用串行闸，避免动图解码期间再叠一份大解压缓冲
+        let _gate = ARCHIVE_DECODE_GATE
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let bytes = archive::extract_entry(&archive, &entry)?;
+        let anim = turboview::animation::decode_gif_bytes(&bytes, max_dim)?;
+        Ok(Some(anim))
+    } else {
+        let anim = turboview::animation::decode_gif_path(path, max_dim)?;
+        Ok(Some(anim))
+    }
+}
+
 /// 内存字节统一解码（decode_any 的内存版，策略一致）
 pub(crate) fn decode_bytes(
     data: &[u8],

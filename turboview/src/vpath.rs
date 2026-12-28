@@ -28,6 +28,14 @@ pub(crate) fn split_virtual(path: &Path) -> Option<(PathBuf, String)> {
     Some((PathBuf::from(archive), entry.to_string()))
 }
 
+/// 虚拟路径对应的真实磁盘路径（压缩包条目 → 压缩包本身；普通路径原样返回）
+pub(crate) fn real_path(path: &Path) -> PathBuf {
+    match split_virtual(path) {
+        Some((archive, _)) => archive,
+        None => path.to_path_buf(),
+    }
+}
+
 /// 状态栏/提示用的显示名：本地文件显示文件名；压缩包条目显示 "包名 › 条目名"
 pub(crate) fn display_name(path: &Path) -> String {
     if let Some((archive, entry)) = split_virtual(path) {

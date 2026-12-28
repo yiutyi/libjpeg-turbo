@@ -32,6 +32,7 @@ impl ImageViewer {
                 if self.images.is_empty() {
                     self.current = None;
                     self.index = 0;
+                    self.stop_animation();
                     self.clear_roi();
                 } else {
                     self.index = self.index.min(self.images.len() - 1);
@@ -123,6 +124,14 @@ impl ImageViewer {
     /// 侧边栏行：名字点击 = 跳到该目录（子树）第一张图并展开；
     /// 该层未扫描时先派发扫描，扫完自动跳转（nav_target）
     pub(crate) fn dir_navigate(&mut self, id: usize, cx: &mut Context<Self>) {
+        // 直接打开压缩包时列表只含包内条目；点击侧边栏目录意味着离开压缩包，
+        // 切换到该目录的常规目录浏览模式。
+        if self.archive_scope.is_some() {
+            let path = self.tree.path_of(id).to_path_buf();
+            self.open_root(path, cx);
+            cx.notify();
+            return;
+        }
         self.tree.expand_to(id);
         if let Some(p) = self.tree.first_image(id).cloned() {
             if let Some(i) = self.find_image_index(&p) {
@@ -151,12 +160,12 @@ impl ImageViewer {
     pub(crate) fn reveal_current_dir(&mut self) {
         let Some(dir) = self
             .current_path()
-            .and_then(|p| p.parent())
-            .map(Path::to_path_buf)
+            .map(real_path)
+            .and_then(|p| p.parent().map(Path::to_path_buf))
         else {
             return;
         };
-        // 压缩包条目是虚拟路径（"包|条目"），其 parent 不是真实目录，lookup 自然落空
+        // 压缩包条目定位到包所在目录（真实目录才能命中目录树）
         if let Some(id) = self.tree.lookup(&dir) {
             self.tree.expand_to(id);
             self.tree_reveal = Some(id);
@@ -167,8 +176,9 @@ impl ImageViewer {
     pub(crate) fn reveal_now(&mut self, cx: &mut Context<Self>) {
         match self
             .current_path()
-            .and_then(|p| p.parent())
-            .and_then(|d| self.tree.lookup(d))
+            .map(real_path)
+            .and_then(|p| p.parent().map(Path::to_path_buf))
+            .and_then(|d| self.tree.lookup(&d))
         {
             Some(id) => {
                 self.tree.expand_to(id);
@@ -189,6 +199,15 @@ impl ImageViewer {
 
     /// 工具栏"刷新"：重扫当前浏览目录这一层（增删项增量合并）
     pub(crate) fn refresh_current_dir(&mut self, cx: &mut Context<Self>) {
+        // 压缩包条目的目录归属是包所在目录；刷新包外目录不会更新包内列表
+        if self
+            .current_path()
+            .is_some_and(|p| split_virtual(p).is_some())
+        {
+            self.note = Some("压缩包内条目请重新打开压缩包刷新".into());
+            cx.notify();
+            return;
+        }
         // 还没打开图片时退回树的根，保证按钮任何时候都有意义
         let Some(dir) = self
             .current_path()

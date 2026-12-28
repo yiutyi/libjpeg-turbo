@@ -1,4 +1,4 @@
-# TurboView 0.2.4
+# TurboView 0.2.5
 
 TurboView is a Windows x64 image viewer built with Rust, GPUI and libjpeg-turbo.
 
@@ -18,7 +18,8 @@ The Windows x64 portable build statically links the MSVC C/C++ runtime and does 
 
 - Fast JPEG decoding through the libjpeg-turbo SIMD path.
 - PNG, BMP, GIF, WebP, TIFF, TGA, PNM and ICO image support through the image decoding stack.
-- ZIP, 7z and RAR archive browsing.
+- ZIP, 7z and RAR archive browsing. Opening an archive directly confines next/previous, random and slideshow navigation to its image entries; in directory browsing, archive entries expand inline.
+- Animated GIF playback with automatic playback, pause/resume (`A` key or the clickable status-bar badge), frame-count/canvas/memory limits, and graceful fallback to the static first frame when an animation is too large.
 - Directory-tree navigation, lazy directory scanning and large-library path sharing.
 - Adjacent-image prefetch, bounded pending work, decode-result generation checks and cooperative task cancellation.
 - Preview, viewport-sized decode and ROI detail loading.
@@ -28,6 +29,7 @@ The Windows x64 portable build statically links the MSVC C/C++ runtime and does 
 
 - The Windows Imaging Component (WIC) decoder is experimental and is not enabled in the production image-loading path.
 - Cancellation is cooperative at task boundaries. Third-party decoder calls already in progress cannot currently be interrupted.
+- Animated GIF frames are decoded only for the current image and are not kept in the LRU cache; navigating back re-decodes the animation.
 - Performance and memory use vary with image formats, storage devices, network shares and available GPU memory.
 
 ## Keyboard shortcuts
@@ -42,6 +44,7 @@ The Windows x64 portable build statically links the MSVC C/C++ runtime and does 
 - 1: original-size view
 - R: random image
 - S: toggle slideshow
+- A: pause / resume the current animated GIF
 - Delete: move current image to the Recycle Bin
 - Ctrl+C / Ctrl+Shift+C: copy image / copy path
 - Ctrl+E: reveal in Explorer

@@ -59,6 +59,10 @@ impl ImageViewer {
         if self.current.is_none() || self.current_path().is_none() {
             return;
         }
+        // 动态 GIF 的帧缓冲由播放循环接管，不做 JPEG ROI 重解码
+        if self.animation.is_some() {
+            return;
+        }
         // 压缩包条目没有本地文件可做 ROI 重解码（基础纹理已完整可用）
         if self
             .current_path()

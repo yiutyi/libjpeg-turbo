@@ -85,10 +85,16 @@ impl ImageViewer {
             roi_gen: 0,
             roi_inflight: false,
             note: None,
+            archive_scope: None,
             archive_info: None,
             archive_expanded: HashSet::new(),
             archive_failed: HashSet::new(),
             archive_counts: HashMap::new(),
+            animation: None,
+            animate_playing: true,
+            animation_load_gen: 0,
+            animation_play_gen: 0,
+            animation_target: None,
             watch: None,
             watch_tx: watch_tx.clone(),
             watch_rx,
@@ -198,6 +204,7 @@ impl ImageViewer {
         }
         self.index = idx;
         self.drag = None;
+        self.stop_animation();
         self.sync_archive_info();
         self.update_watch();
         self.reveal_current_dir();
@@ -269,6 +276,7 @@ impl ImageViewer {
                     img.preloaded = true;
                 }
             }
+            self.maybe_load_animation(path.clone(), cx);
             self.prefetch(cx);
             cx.notify();
             return;
@@ -354,6 +362,10 @@ impl ImageViewer {
 
     /// 目录变化事件到达：重扫该层并增量更新列表
     pub(crate) fn on_dir_changed(&mut self, dir: PathBuf, cx: &mut Context<Self>) {
+        // 压缩包独立浏览模式下目录列表不参与导航，忽略目录监控事件
+        if self.archive_scope.is_some() {
+            return;
+        }
         // 初始扫描还在跑时不插一脚（那次扫描本身就会把新文件收进来）
         if self.pending_levels > 0 || self.refreshing.contains(&dir) {
             return;
@@ -902,6 +914,8 @@ impl ImageViewer {
                             );
                             // 全图已落地：作废还没回来的缩略图
                             view.thumb_gen += 1;
+                            // GIF 当前图上屏后再异步解码完整动图帧序列
+                            view.maybe_load_animation(path.clone(), cx);
                             // 首次从磁盘解出来的图也要预取下一张，
                             // 否则"打开目录→第 2 张"永远是冷解码
                             view.prefetch(cx);
@@ -1002,7 +1016,8 @@ impl ImageViewer {
         cx.notify();
     }
 
-    /// 打开压缩包（zip/7z/rar）：包内图片成为浏览列表（虚拟路径）。
+    /// 打开压缩包（zip/7z/rar）：包内图片成为浏览列表（虚拟路径），
+    /// 导航 / 随机 / 幻灯片全部限定在该压缩包内。
     /// 侧边栏仍显示压缩包所在目录的目录树，保留原有浏览能力。
     pub(crate) fn open_archive(&mut self, archive_path: PathBuf, cx: &mut Context<Self>) {
         self.reset_state();
@@ -1012,17 +1027,20 @@ impl ImageViewer {
                     .iter()
                     .map(|n| Arc::<Path>::from(virtual_path(&archive_path, n)))
                     .collect();
-                self.goto(0, cx);
-                if let Some(root) = archive_path.parent().map(Path::to_path_buf) {
-                    self.seed_root(root, cx);
-                }
+                self.index = 0;
+                self.archive_scope = Some(archive_path.clone());
+                self.archive_expanded.insert(archive_path.clone());
+                self.archive_counts
+                    .insert(archive_path.clone(), names.len());
                 let pkg = archive_path
                     .file_name()
                     .map(|n| n.to_string_lossy().into_owned())
                     .unwrap_or_else(|| archive_path.display().to_string());
-                self.archive_counts
-                    .insert(archive_path.clone(), names.len());
                 self.archive_info = Some(format!("📦 {pkg} › {} 张", names.len()));
+                if let Some(root) = archive_path.parent().map(Path::to_path_buf) {
+                    self.seed_root(root, cx);
+                }
+                self.goto(0, cx);
             }
             Ok(_) => {
                 self.error = Some("压缩包内没有图片".into());
@@ -1053,10 +1071,12 @@ impl ImageViewer {
         self.tree_reveal = None;
         self.history.clear();
         self.note = None;
+        self.archive_scope = None;
         self.archive_info = None;
         self.archive_expanded.clear();
         self.archive_failed.clear();
         self.archive_counts.clear();
+        self.stop_animation();
         if let Some((_, w)) = self.watch.take() {
             w.stop();
         }
@@ -1122,26 +1142,30 @@ impl ImageViewer {
         } = level;
         self.tree.set_loading(id, false); // 扫描结束：箭头恢复常态
         self.tree.add_subdirs(id, &subdirs);
-        let was_empty = self.images.is_empty();
         self.tree.add_images(&images);
         self.tree.add_archives(&archives);
-        // 图片与压缩包合并成一个有序批次：压缩包在列表里占位，
-        // 翻到它时内联展开，包内图紧随其后
-        let mut batch = images;
-        batch.extend(archives);
-        self.insert_level_sorted(batch);
+        // 直接打开压缩包时：目录树仅作定位/切换入口，不把同目录图片或压缩包
+        // 合并进 self.images，否则上一张/下一张会跑出包外，且翻到包占位项会重复展开。
+        if self.archive_scope.is_none() {
+            let was_empty = self.images.is_empty();
+            // 图片与压缩包合并成一个有序批次：压缩包在列表里占位，
+            // 翻到它时内联展开，包内图紧随其后
+            let mut batch = images;
+            batch.extend(archives);
+            self.insert_level_sorted(batch);
 
-        // 点击未扫描目录后的跳转：该层扫完自动落到它的第一张图
-        if self.nav_target == Some(id) {
-            self.nav_target = None;
-            if let Some(p) = self.tree.first_image(id).cloned() {
-                if let Some(i) = self.find_image_index(&p) {
-                    self.goto(i, cx);
+            // 点击未扫描目录后的跳转：该层扫完自动落到它的第一张图
+            if self.nav_target == Some(id) {
+                self.nav_target = None;
+                if let Some(p) = self.tree.first_image(id).cloned() {
+                    if let Some(i) = self.find_image_index(&p) {
+                        self.goto(i, cx);
+                    }
                 }
+            } else if was_empty && self.current.is_none() && !self.images.is_empty() {
+                // 打开根目录后的首图
+                self.goto(0, cx);
             }
-        } else if was_empty && self.current.is_none() && !self.images.is_empty() {
-            // 打开根目录后的首图
-            self.goto(0, cx);
         }
         self.prefetch(cx);
     }
@@ -1191,6 +1215,7 @@ impl ImageViewer {
         src_height: u32,
         orientation: u32,
     ) {
+        self.stop_animation();
         self.current = Some(LoadedImage {
             render,
             width,
@@ -1252,5 +1277,203 @@ impl ImageViewer {
             k,
         );
         self.offset = point(px(ox), px(oy));
+    }
+
+    // ---------- 动态 GIF 播放 ----------
+
+    /// 停止并丢弃当前动图（切图、重置、删除时调用）；旧解码/轮播循环由代际守卫退出
+    pub(crate) fn stop_animation(&mut self) {
+        self.animation = None;
+        self.animation_target = None;
+        self.animation_load_gen += 1;
+        self.animation_play_gen += 1;
+    }
+
+    /// 当前静态首帧上屏后调用：是 GIF 则后台解码完整帧序列（预取/缓存不碰这里）
+    pub(crate) fn maybe_load_animation(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+        if !turboview::animation::is_gif_path(&path) {
+            return;
+        }
+        if self.animation_target.as_ref() == Some(&path) {
+            return;
+        }
+        if self.animation.is_some() && self.current_path() == Some(path.as_path()) {
+            return;
+        }
+        self.animation_load_gen += 1;
+        let gen_id = self.animation_load_gen;
+        self.animation_target = Some(path.clone());
+        self.animation = None;
+        let max_dim = self.decode_max_dim();
+        let decode_path = path.clone();
+        cx.spawn(async move |view: WeakEntity<Self>, cx: &mut AsyncApp| {
+            let result = cx
+                .background_executor()
+                .spawn(async move { decode_animation_any(&decode_path, max_dim) })
+                .await;
+            view.update(cx, |v, cx| {
+                if v.animation_load_gen != gen_id || v.current_path() != Some(path.as_path()) {
+                    return;
+                }
+                v.animation_target = None;
+                match result {
+                    Ok(Some(anim)) if anim.is_animated() => {
+                        v.install_animation(anim, cx);
+                    }
+                    Ok(_) => {}
+                    Err(e) => {
+                        v.note = Some(format!("动态 GIF 解码失败，已按静态图显示：{e:#}"));
+                        cx.notify();
+                    }
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// 安装动图帧：首帧立即上屏，其余帧按延时由播放循环切换
+    pub(crate) fn install_animation(
+        &mut self,
+        anim: turboview::animation::Animation,
+        cx: &mut Context<Self>,
+    ) {
+        if anim.frames.len() <= 1 || self.current.is_none() {
+            return;
+        }
+        let src_width = anim.src_width;
+        let src_height = anim.src_height;
+        let mut frames = Vec::with_capacity(anim.frames.len());
+        let mut delays_ms = Vec::with_capacity(anim.frames.len());
+        for frame in anim.frames {
+            let decoded = DecodedImage {
+                width: frame.width,
+                height: frame.height,
+                pixels: turbo::bgra_from_rgba(&frame.rgba),
+                src_width,
+                src_height,
+                orientation: 1,
+                roi_x: 0,
+                roi_y: 0,
+                read_ms: 0.0,
+                decode_ms: 0.0,
+                fast: false,
+            };
+            delays_ms.push(frame.delay_ms);
+            frames.push(AnimFrame {
+                render: make_render_image(decoded),
+                width: frame.width,
+                height: frame.height,
+            });
+        }
+        if frames.len() <= 1 {
+            return;
+        }
+        if let Some(cur) = self.current.as_mut() {
+            let first = &frames[0];
+            cur.render = first.render.clone();
+            cur.width = first.width;
+            cur.height = first.height;
+            cur.src_width = src_width;
+            cur.src_height = src_height;
+            cur.orientation = 1;
+        }
+        self.animation = Some(LoadedAnimation {
+            frames,
+            delays_ms,
+            frame_index: 0,
+        });
+        // 动图帧替换首帧后 ROI 覆盖层没有意义
+        self.clear_roi();
+        if self.animate_playing {
+            self.restart_animation_player(cx);
+        } else {
+            self.animation_play_gen += 1;
+            self.note = Some("⏸ 动图已暂停（按 A 播放）".into());
+        }
+        cx.notify();
+    }
+
+    /// 启动/重启当前动图的定时轮播循环
+    pub(crate) fn restart_animation_player(&mut self, cx: &mut Context<Self>) {
+        self.animation_play_gen += 1;
+        let generation = self.animation_play_gen;
+        let Some(anim) = self.animation.as_ref() else {
+            return;
+        };
+        if !self.animate_playing || anim.frames.len() <= 1 {
+            return;
+        }
+        cx.spawn(async move |view: WeakEntity<Self>, cx: &mut AsyncApp| {
+            loop {
+                let delay = match view.update(cx, |v, _| {
+                    if v.animation_play_gen != generation || !v.animate_playing {
+                        return None;
+                    }
+                    let anim = v.animation.as_ref()?;
+                    if anim.frames.len() <= 1 {
+                        return None;
+                    }
+                    anim.delays_ms.get(anim.frame_index).copied()
+                }) {
+                    Ok(Some(delay)) => delay,
+                    _ => break,
+                };
+                cx.background_executor()
+                    .timer(Duration::from_millis(u64::from(delay)))
+                    .await;
+                let alive = view
+                    .update(cx, |v, cx| {
+                        if v.animation_play_gen != generation || !v.animate_playing {
+                            return false;
+                        }
+                        let Some(anim) = v.animation.as_mut() else {
+                            return false;
+                        };
+                        if anim.frames.len() <= 1 {
+                            return false;
+                        }
+                        let next = (anim.frame_index + 1) % anim.frames.len();
+                        anim.frame_index = next;
+                        let Some(frame) = anim.frames.get(next) else {
+                            return false;
+                        };
+                        let (render, width, height) =
+                            (frame.render.clone(), frame.width, frame.height);
+                        if let Some(cur) = v.current.as_mut() {
+                            cur.render = render;
+                            cur.width = width;
+                            cur.height = height;
+                        }
+                        cx.notify();
+                        true
+                    })
+                    .unwrap_or(false);
+                if !alive {
+                    break;
+                }
+            }
+        })
+        .detach();
+    }
+
+    /// A 键 / 状态栏徽标：暂停或继续当前动图
+    pub(crate) fn toggle_animation(&mut self, cx: &mut Context<Self>) {
+        if self
+            .animation
+            .as_ref()
+            .is_none_or(|anim| anim.frames.len() <= 1)
+        {
+            return;
+        }
+        self.animate_playing = !self.animate_playing;
+        if self.animate_playing {
+            self.note = Some("▶ 动图继续播放".into());
+            self.restart_animation_player(cx);
+        } else {
+            self.animation_play_gen += 1;
+            self.note = Some("⏸ 动图已暂停（按 A 继续）".into());
+        }
+        cx.notify();
     }
 }
