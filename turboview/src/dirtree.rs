@@ -230,6 +230,42 @@ impl DirTree {
         changed
     }
 
+    /// 从树根到 `id`（含自身）的祖先链，用于面包屑路径条。
+    /// `id` 已失效时返回空。
+    pub fn ancestors(&self, id: usize) -> Vec<usize> {
+        let mut chain = Vec::new();
+        let mut cur = Some(id);
+        while let Some(c) = cur {
+            let Some(node) = self.nodes.get(c) else {
+                return Vec::new();
+            };
+            if !node.alive {
+                return Vec::new();
+            }
+            chain.push(c);
+            cur = node.parent;
+        }
+        chain.reverse();
+        chain
+    }
+
+    /// 父节点 id；根节点或失效节点返回 None。
+    pub fn parent_of(&self, id: usize) -> Option<usize> {
+        self.nodes
+            .get(id)
+            .filter(|n| n.alive)
+            .and_then(|n| n.parent)
+    }
+
+    /// 节点显示名；失效节点返回空串。
+    pub fn name_of(&self, id: usize) -> &str {
+        self.nodes
+            .get(id)
+            .filter(|n| n.alive)
+            .map(|n| n.name.as_ref())
+            .unwrap_or("")
+    }
+
     /// 树的根（未打开目录时为 None）
     pub fn root_path(&self) -> Option<PathBuf> {
         self.nodes
@@ -482,6 +518,18 @@ mod tests {
         assert!(t.first_image(empty).is_none());
         let root = t.lookup(&p(&["root"])).unwrap();
         assert_eq!(t.first_image(root).unwrap().as_ref(), images[0].as_ref());
+    }
+
+    /// 面包屑祖先链按根 → 叶顺序返回，并暴露父节点与显示名。
+    #[test]
+    fn ancestors_walk_from_root_to_node() {
+        let mut t = DirTree::new();
+        let leaf = t.ensure_dir(&p(&["root", "a", "b"]));
+        let chain: Vec<&str> = t.ancestors(leaf).iter().map(|&id| t.name_of(id)).collect();
+        assert_eq!(&chain[chain.len() - 3..], &["root", "a", "b"]);
+        let parent = t.parent_of(leaf).unwrap();
+        assert_eq!(t.name_of(parent), "a");
+        assert!(t.ancestors(usize::MAX).is_empty());
     }
 
     /// first_image 必须与源列表共享同一份路径分配（零拷贝）。

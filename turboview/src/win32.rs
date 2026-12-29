@@ -222,22 +222,28 @@ pub fn drives() -> Vec<String> {
         .collect()
 }
 
-/// 当前用户的常用目录（桌面/文档/下载/图片），只返回真实存在的
+/// 当前用户的常用目录（主文件夹/桌面/文档/下载/图片），只返回真实存在的
 pub fn user_places() -> Vec<(&'static str, PathBuf)> {
     let Ok(home) = std::env::var("USERPROFILE") else {
         return Vec::new();
     };
     let home = PathBuf::from(home);
-    [
+    let mut places = Vec::new();
+    if home.is_dir() {
+        places.push(("主文件夹", home.clone()));
+    }
+    for (label, dir) in [
         ("桌面", "Desktop"),
         ("文档", "Documents"),
         ("下载", "Downloads"),
         ("图片", "Pictures"),
-    ]
-    .into_iter()
-    .map(|(label, dir)| (label, home.join(dir)))
-    .filter(|(_, p)| p.is_dir())
-    .collect()
+    ] {
+        let path = home.join(dir);
+        if path.is_dir() {
+            places.push((label, path));
+        }
+    }
+    places
 }
 
 // ============================================================================

@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.6
+
+- Sidebar redesign: explorer-style header with an image-count pill and consistent toolbar buttons, a clickable breadcrumb path bar with a parent-folder button, and a two-column Quick Access tile grid (Home/Desktop/Documents/Downloads/Pictures plus drives). The directory tree now has subtle indentation guides, selected-row accent bar, modern theme-aware selected/hover colors, count pills, loading ellipsis and improved empty/scanning states.
+- Sidebar navigation: breadcrumb segments and the parent button open ancestor directories directly; clicking a breadcrumb in archive mode leaves the archive scope cleanly. Added a `DirTree::ancestors` / `parent_of` / `name_of` query API with unit coverage.
+- Tests: added 1 directory-tree breadcrumb chain test (46 library tests total on host).
+
 ## 0.2.5
 
 - Animated GIF: decode all composited frames with per-frame delays, autoplay by default, and pause/resume with `A` or the clickable status-bar badge (`⏸`/`▶`). Frames are resized to the current viewport-based decode limit; guard rails cap animations at 300 frames, a 64 MP source canvas and 64 MB of frame pixels. Oversized or invalid animations fall back to the static first frame. Only the current image's animation is decoded; prefetch/cache still keep single frames.

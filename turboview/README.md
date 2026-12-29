@@ -1,4 +1,4 @@
-# TurboView 0.2.5
+# TurboView 0.2.6
 
 TurboView is a Windows x64 image viewer built with Rust, GPUI and libjpeg-turbo.
 
@@ -20,7 +20,7 @@ The Windows x64 portable build statically links the MSVC C/C++ runtime and does 
 - PNG, BMP, GIF, WebP, TIFF, TGA, PNM and ICO image support through the image decoding stack.
 - ZIP, 7z and RAR archive browsing. Opening an archive directly confines next/previous, random and slideshow navigation to its image entries; in directory browsing, archive entries expand inline.
 - Animated GIF playback with automatic playback, pause/resume (`A` key or the clickable status-bar badge), frame-count/canvas/memory limits, and graceful fallback to the static first frame when an animation is too large.
-- Directory-tree navigation, lazy directory scanning and large-library path sharing.
+- Explorer-style directory sidebar: clickable breadcrumb path bar with parent navigation, a two-column Quick Access grid (home folders and drives), indentation guides, selected-row accent, image/archive count pills, scanning feedback and virtualized lazy directory tree scanning for large libraries.
 - Adjacent-image prefetch, bounded pending work, decode-result generation checks and cooperative task cancellation.
 - Preview, viewport-sized decode and ROI detail loading.
 - Fullscreen, system-theme initialization, image dimensions and Windows application icon.
