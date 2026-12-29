@@ -85,9 +85,9 @@ actions!(
 );
 
 /// 侧边栏宽度（像素）
-const SIDEBAR_WIDTH: f32 = 312.0;
+const SIDEBAR_WIDTH: f32 = 288.0;
 /// 侧边栏行高
-const ROW_HEIGHT: f32 = 30.0;
+const ROW_HEIGHT: f32 = 28.0;
 /// 目录树每级缩进宽度
 const TREE_INDENT: f32 = 14.0;
 
@@ -259,8 +259,6 @@ struct ImageViewer {
     tree_scroll: UniformListScrollHandle,
     /// 待滚动定位到的节点（当前目录变化时置位，渲染时消费一次）
     tree_reveal: Option<usize>,
-    /// "位置"区（盘符 / 常用目录）是否展开
-    places_open: bool,
     /// 幻灯片播放开关与代际（防旧循环干扰）
     slideshow: bool,
     slideshow_gen: u64,

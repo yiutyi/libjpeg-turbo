@@ -232,6 +232,27 @@ pub fn user_places() -> Vec<(&'static str, PathBuf)> {
     if home.is_dir() {
         places.push(("主文件夹", home.clone()));
     }
+    // OneDrive 客户端可能由多个环境变量暴露（个人版 / 商业版），
+    // 按优先级取第一个真实存在的目录；旧系统没有该变量时回退默认目录名。
+    let mut onedrive = None;
+    for var in ["OneDrive", "OneDriveConsumer", "OneDriveCommercial"] {
+        if let Ok(p) = std::env::var(var) {
+            let p = PathBuf::from(p);
+            if p.is_dir() {
+                onedrive = Some(p);
+                break;
+            }
+        }
+    }
+    if onedrive.is_none() {
+        let fallback = home.join("OneDrive");
+        if fallback.is_dir() {
+            onedrive = Some(fallback);
+        }
+    }
+    if let Some(path) = onedrive {
+        places.push(("OneDrive", path));
+    }
     for (label, dir) in [
         ("桌面", "Desktop"),
         ("文档", "Documents"),

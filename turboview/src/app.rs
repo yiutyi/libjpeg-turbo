@@ -73,7 +73,6 @@ impl ImageViewer {
             sidebar_visible,
             tree_scroll: UniformListScrollHandle::new(),
             tree_reveal: None,
-            places_open: true,
             slideshow: false,
             slideshow_gen: 0,
             random_mode: false,

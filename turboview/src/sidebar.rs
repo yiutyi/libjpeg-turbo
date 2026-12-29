@@ -1,20 +1,18 @@
 //! 侧边栏渲染：目录树工具栏、面包屑路径条、快速访问与虚拟化行列表。
 //!
-//! 参考资源管理器 / VS Code / Zed 的侧边栏设计：
-//! - 顶部是稳定的工具栏与图片计数徽标；
-//! - 路径条是可点击的面包屑，可直接跳到任意祖先目录；
-//! - "快速访问"以双列磁贴展示常用位置与盘符；
-//! - 目录树使用缩进参考线、选中强调条、计数徽标与扫描中状态。
+//! 参考 Windows 资源管理器导航窗格 / VS Code Explorer 的扁平设计：
+//! - 整个侧边栏是一块连续表面，不再用卡片或横线把内容切成上下多层；
+//! - 顶部是紧凑工具栏与图片计数，下面是可点击的面包屑路径；
+//! - 快速访问是无背景条的普通列表（主文件夹、OneDrive、常用目录与盘符）；
+//! - 目录树使用缩进参考线、选中行淡强调色与简洁的文字计数。
 
 use super::*;
 use gpui::prelude::*;
 
-/// 侧边栏独立调色板：不依赖 GPUI 默认刺眼的蓝色选中块，
-/// 用低对比表面、半透明强调色与柔和分隔线适配明暗主题。
+/// 侧边栏独立调色板：低对比表面、半透明强调色、柔和分隔线。
 #[derive(Clone, Copy)]
 struct SidebarPalette {
     surface: gpui::Rgba,
-    border: gpui::Rgba,
     text: gpui::Rgba,
     muted: gpui::Rgba,
     faint: gpui::Rgba,
@@ -22,12 +20,9 @@ struct SidebarPalette {
     selected_bg: gpui::Rgba,
     selected_fg: gpui::Rgba,
     hover: gpui::Rgba,
-    badge: gpui::Rgba,
-    badge_selected: gpui::Rgba,
-    tile: gpui::Rgba,
-    tile_hover: gpui::Rgba,
     guide: gpui::Rgba,
     chevron: gpui::Rgba,
+    cloud: gpui::Rgba,
 }
 
 impl SidebarPalette {
@@ -35,38 +30,30 @@ impl SidebarPalette {
         if dark {
             Self {
                 surface: gpui::rgb(0x1E1F22),
-                border: gpui::rgba(0xFFFFFF14),
                 text: gpui::rgb(0xE8EAED),
                 muted: gpui::rgb(0x9AA0A6),
                 faint: gpui::rgb(0x6B7280),
                 accent: gpui::rgb(0x8AB4F8),
-                selected_bg: gpui::rgba(0x8AB4F824),
+                selected_bg: gpui::rgba(0x8AB4F81F),
                 selected_fg: gpui::rgb(0xE8F0FE),
                 hover: gpui::rgba(0xFFFFFF0D),
-                badge: gpui::rgba(0xFFFFFF0F),
-                badge_selected: gpui::rgba(0x8AB4F82E),
-                tile: gpui::rgba(0xFFFFFF08),
-                tile_hover: gpui::rgba(0xFFFFFF12),
                 guide: gpui::rgba(0xFFFFFF12),
                 chevron: gpui::rgb(0xC9CDD2),
+                cloud: gpui::rgb(0x6EA8FE),
             }
         } else {
             Self {
                 surface: gpui::rgb(0xF7F8FA),
-                border: gpui::rgba(0x00000014),
                 text: gpui::rgb(0x202124),
                 muted: gpui::rgb(0x5F6368),
                 faint: gpui::rgb(0x80868B),
                 accent: gpui::rgb(0x1A73E8),
-                selected_bg: gpui::rgba(0x1A73E81A),
+                selected_bg: gpui::rgba(0x1A73E814),
                 selected_fg: gpui::rgb(0x174EA6),
                 hover: gpui::rgba(0x0000000A),
-                badge: gpui::rgba(0x0000000A),
-                badge_selected: gpui::rgba(0x1A73E824),
-                tile: gpui::rgba(0x00000005),
-                tile_hover: gpui::rgba(0x0000000D),
                 guide: gpui::rgba(0x00000010),
                 chevron: gpui::rgb(0x5F6368),
+                cloud: gpui::rgb(0x2563EB),
             }
         }
     }
@@ -75,9 +62,9 @@ impl SidebarPalette {
 impl ImageViewer {
     /// 文件侧边栏：资源管理器（Explorer）风格目录树
     ///
-    /// 自上而下：工具栏 → 面包屑路径条 → "快速访问"磁贴 → 树。
-    /// 树行走 uniform_list 虚拟化，百万目录也只渲染可见行：
-    /// 每行 = 缩进参考线 + 展开箭头 + 文件夹图标 + 名称 + 计数徽标。
+    /// 自上而下：紧凑工具栏 → 面包屑路径 → 快速访问列表 → 目录树。
+    /// 所有区域共用同一背景且没有分隔线/卡片；树行走 uniform_list 虚拟化，
+    /// 每行 = 缩进参考线 + 展开箭头 + 图标 + 名称 + 文字计数。
     pub(crate) fn render_sidebar(
         &mut self,
         _colors: &gpui::colors::Colors,
@@ -137,52 +124,35 @@ impl ImageViewer {
         } else {
             format!("{} 张", fmt_count(total_images))
         };
-        let count_pill = div()
-            .h(px(18.0))
-            .px(px(6.0))
-            .rounded_sm()
-            .flex()
-            .items_center()
-            .bg(if scanning {
-                palette.badge_selected
-            } else {
-                palette.badge
-            })
-            .text_xs()
-            .text_color(if scanning {
-                palette.accent
-            } else {
-                palette.muted
-            })
-            .child(count_label);
 
+        // 单行工具栏：无分隔线、无背景条；计数是弱化的文字。
         let header =
             div()
-                .h(px(40.0))
+                .h(px(38.0))
                 .flex_shrink_0()
                 .flex()
                 .items_center()
                 .gap(px(2.0))
                 .pl(px(10.0))
                 .pr(px(6.0))
-                .border_b_1()
-                .border_color(palette.border)
                 .child(
                     div()
-                        .w(px(3.0))
-                        .h(px(14.0))
-                        .rounded_full()
-                        .bg(palette.accent),
-                )
-                .child(
-                    div()
-                        .ml(px(5.0))
                         .text_sm()
                         .font_weight(gpui::FontWeight::SEMIBOLD)
                         .text_color(palette.text)
                         .child("目录"),
                 )
-                .child(div().ml(px(5.0)).child(count_pill))
+                .child(
+                    div()
+                        .ml(px(6.0))
+                        .text_xs()
+                        .text_color(if scanning {
+                            palette.accent
+                        } else {
+                            palette.muted
+                        })
+                        .child(count_label),
+                )
                 .child(div().flex_1())
                 .child(tool("↻", ("tv-tool-refresh", 0)).on_click(
                     cx.listener(|this, _: &ClickEvent, _w, cx| this.refresh_current_dir(cx)),
@@ -313,7 +283,6 @@ impl ImageViewer {
                             .h(px(22.0))
                             .flex()
                             .items_center()
-                            .rounded_sm()
                             .text_xs()
                             .child(
                                 div()
@@ -325,9 +294,8 @@ impl ImageViewer {
                         let seg = if is_current {
                             base.flex_1()
                                 .min_w_0()
-                                .px(px(6.0))
-                                .bg(palette.selected_bg)
-                                .text_color(palette.selected_fg)
+                                .px(px(3.0))
+                                .text_color(palette.text)
                                 .font_weight(gpui::FontWeight::MEDIUM)
                                 .into_any_element()
                         } else {
@@ -335,10 +303,10 @@ impl ImageViewer {
                             let seg = base
                                 .flex_shrink_0()
                                 .max_w(px(78.0))
-                                .px(px(4.0))
+                                .px(px(3.0))
                                 .cursor_pointer()
                                 .text_color(palette.muted)
-                                .hover(move |s| s.bg(palette.hover).text_color(palette.text))
+                                .hover(move |s| s.text_color(palette.text))
                                 .on_click(cx.listener(move |this, _: &ClickEvent, _w, cx| {
                                     this.open_root(target.clone(), cx);
                                 }));
@@ -353,14 +321,12 @@ impl ImageViewer {
         }
 
         let path_bar = div()
-            .h(px(34.0))
+            .h(px(30.0))
             .flex_shrink_0()
             .flex()
             .items_center()
             .gap(px(1.0))
             .px(px(8.0))
-            .border_b_1()
-            .border_color(palette.border)
             .child(up_btn)
             .child(
                 div()
@@ -411,7 +377,6 @@ impl ImageViewer {
             div()
                 .flex_1()
                 .min_h_0()
-                .pt(px(4.0))
                 .child(
                     uniform_list("dir-list", row_count, {
                         cx.processor(move |this, range: std::ops::Range<usize>, _window, cx| {
@@ -460,7 +425,6 @@ impl ImageViewer {
                                         .flex()
                                         .items_center()
                                         .justify_center()
-                                        .rounded_sm()
                                         .cursor_pointer()
                                         .text_color(if is_selected {
                                             palette.selected_fg
@@ -474,7 +438,6 @@ impl ImageViewer {
                                         } else {
                                             0.4
                                         })
-                                        .hover(move |s| s.bg(palette.hover))
                                         .on_click(cx.listener(
                                             move |this, _: &ClickEvent, _w, cx| {
                                                 cx.stop_propagation();
@@ -539,7 +502,7 @@ impl ImageViewer {
                                     .text_color(row_fg)
                                     .child(row.name.to_string());
 
-                                // 计数徽标：0 张不显示；扫描中显示省略号；压缩包与图片合并提示
+                                // 计数：纯文字，0 张不显示；扫描中显示省略号
                                 let count_text =
                                     if row.loading && row.count == 0 && row.archives == 0 {
                                         "…".to_string()
@@ -558,10 +521,8 @@ impl ImageViewer {
                                     .w_full()
                                     .flex()
                                     .items_center()
-                                    .pl(px(4.0))
-                                    .pr(px(6.0))
-                                    .mx(px(4.0))
-                                    .rounded_md()
+                                    .pl(px(8.0))
+                                    .pr(px(8.0))
                                     .text_sm()
                                     .cursor_pointer()
                                     .on_click(cx.listener(move |this, e: &ClickEvent, _w, cx| {
@@ -596,23 +557,15 @@ impl ImageViewer {
                                 if !count_text.is_empty() {
                                     row_el = row_el.child(
                                         div()
-                                            .h(px(18.0))
-                                            .px(px(5.0))
                                             .flex_shrink_0()
-                                            .flex()
-                                            .items_center()
-                                            .rounded_sm()
-                                            .bg(if is_selected {
-                                                palette.badge_selected
-                                            } else {
-                                                palette.badge
-                                            })
+                                            .pl(px(6.0))
                                             .text_xs()
                                             .text_color(if is_selected {
                                                 palette.selected_fg
                                             } else {
                                                 palette.muted
                                             })
+                                            .opacity(if is_selected { 0.85 } else { 0.9 })
                                             .child(count_text),
                                     );
                                 }
@@ -637,8 +590,6 @@ impl ImageViewer {
             .flex()
             .flex_col()
             .bg(palette.surface)
-            .border_r_1()
-            .border_color(palette.border)
             // 滚轮在侧边栏上只滚列表，不缩放图片
             .on_scroll_wheel(cx.listener(|_, _, _, cx| {
                 cx.stop_propagation();
@@ -650,125 +601,100 @@ impl ImageViewer {
             .into_any_element()
     }
 
-    /// 侧边栏"快速访问"区：常用用户目录 + 本机盘符，双列磁贴。
-    /// 可折叠（标题行点击），盘符多时不会把目录树挤没。
+    /// 侧边栏快捷入口：直接排在目录树前面的普通扁平列表（主文件夹、OneDrive、
+    /// 常用目录与盘符）。没有标题栏、整行背景卡片或分隔线，与目录树共用同一背景。
     pub(crate) fn render_places(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        // 0 = 常用目录（文件夹图标），1 = 驱动器
+        // 0 = 常用目录（文件夹图标），1 = 驱动器，2 = OneDrive
         let mut entries: Vec<(u8, String, PathBuf)> = Vec::new();
         for (label, path) in win32::user_places() {
-            entries.push((0, label.to_string(), path));
+            let kind = if label == "OneDrive" { 2 } else { 0 };
+            entries.push((kind, label.to_string(), path));
         }
+        let root_now = self.tree.root_path();
         for d in win32::drives() {
-            entries.push((1, format!("{d}\\"), PathBuf::from(format!("{d}\\"))));
+            let path = PathBuf::from(format!("{d}\\"));
+            // 当前树的根已经是这个盘时不再重复列一遍（避免 C:\ 同时出现在两处）
+            if root_now.as_deref() == Some(path.as_path()) {
+                continue;
+            }
+            entries.push((1, format!("{d}\\"), path));
         }
         if entries.is_empty() {
             return None;
         }
 
         let palette = SidebarPalette::new(self.dark_mode);
-        let open = self.places_open;
-        let root_now = self.tree.root_path();
         let current_dir = self
             .current_path()
             .map(real_path)
             .and_then(|p| p.parent().map(Path::to_path_buf));
 
+        // 快捷入口直接接在面包屑之后、目录树之前，不设标题栏、背景块或分隔线，
+        // 整列文字与目录树节点对齐（22 + 16 + 6 = 树行 8 + 18 + 18）。
         let mut section = div()
             .w_full()
             .flex_shrink_0()
             .flex()
             .flex_col()
-            .py(px(4.0))
-            .border_b_1()
-            .border_color(palette.border)
-            .child(
-                div()
-                    .id("tv-places-head")
-                    .h(px(28.0))
-                    .w_full()
-                    .flex()
-                    .items_center()
-                    .gap(px(5.0))
-                    .px_2()
-                    .text_xs()
-                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                    .text_color(palette.muted)
-                    .cursor_pointer()
-                    .hover(move |s| s.bg(palette.hover))
-                    .on_click(cx.listener(|this, _: &ClickEvent, _w, cx| {
-                        this.places_open = !this.places_open;
-                        cx.notify();
-                    }))
-                    .child(if open { "▾" } else { "▸" })
-                    .child("快速访问"),
-            );
+            .pt(px(4.0))
+            .pb(px(2.0));
 
-        if !open {
-            return Some(section.into_any_element());
-        }
-
-        let mut grid = div()
-            .flex()
-            .flex_wrap()
-            .gap(px(6.0))
-            .px(px(8.0))
-            .pb(px(6.0));
-        let tile_w = (SIDEBAR_WIDTH - 22.0) / 2.0;
         for (ix, (kind, label, path)) in entries.into_iter().enumerate() {
             let active = root_now.as_deref() == Some(path.as_path())
                 || current_dir.as_deref() == Some(path.as_path());
-            let icon: AnyElement = if kind == 1 {
-                div()
-                    .w(px(14.0))
-                    .h(px(14.0))
+            let icon: AnyElement = match kind {
+                2 => div()
+                    .w(px(16.0))
+                    .h(px(16.0))
                     .flex_shrink_0()
                     .flex()
                     .items_center()
                     .justify_center()
+                    .text_sm()
+                    .text_color(if active {
+                        palette.accent
+                    } else {
+                        palette.cloud
+                    })
+                    .child("☁")
+                    .into_any_element(),
+                1 => div()
+                    .w(px(16.0))
+                    .h(px(16.0))
+                    .flex_shrink_0()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .text_sm()
                     .text_color(if active {
                         palette.accent
                     } else {
                         palette.muted
                     })
                     .child("▰")
-                    .into_any_element()
-            } else {
-                img(ImageSource::Render(
+                    .into_any_element(),
+                _ => img(ImageSource::Render(
                     self.folder_icons[self.dark_mode as usize][0].clone(),
                 ))
-                .w(px(14.0))
-                .h(px(14.0))
+                .w(px(15.0))
+                .h(px(15.0))
                 .flex_shrink_0()
-                .into_any_element()
+                .ml(px(0.5))
+                .into_any_element(),
             };
             let row = div()
                 .id(("tv-place", ix))
-                .h(px(28.0))
-                .w(px(tile_w))
+                .h(px(ROW_HEIGHT))
+                .w_full()
                 .flex()
                 .items_center()
-                .gap(px(5.0))
-                .px(px(6.0))
-                .rounded_md()
-                .text_xs()
+                .gap(px(6.0))
+                .pl(px(22.0))
+                .pr(px(8.0))
+                .text_sm()
                 .cursor_pointer()
-                .bg(if active {
-                    palette.selected_bg
-                } else {
-                    palette.tile
-                })
-                .text_color(if active {
-                    palette.selected_fg
-                } else {
-                    palette.text
-                })
-                .hover(move |s| {
-                    s.bg(if active {
-                        palette.selected_bg
-                    } else {
-                        palette.tile_hover
-                    })
-                })
+                .text_color(if active { palette.accent } else { palette.text })
+                .hover(move |s| s.bg(palette.hover))
                 .on_click(cx.listener(move |this, _: &ClickEvent, _w, cx| {
                     this.open_root(path.clone(), cx);
                 }))
@@ -782,9 +708,8 @@ impl ImageViewer {
                         .text_ellipsis()
                         .child(label),
                 );
-            grid = grid.child(row);
+            section = section.child(row);
         }
-        section = section.child(grid);
         Some(section.into_any_element())
     }
 }

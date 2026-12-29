@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.7
+
+- Sidebar feedback pass: removed the stacked card look and the per-item Quick Access background bars. The sidebar is now one continuous flat surface (no section borders, Quick Access heading, or count pill backgrounds): compact toolbar, borderless clickable breadcrumb, quick-access rows flowing directly into the directory tree with hover-only feedback, and tree rows spanning the full width with a subtle selected tint and left accent.
+- Quick Access now detects OneDrive from `OneDrive` / `OneDriveConsumer` / `OneDriveCommercial`, falling back to `%USERPROFILE%\OneDrive` when the folder exists. Drives already shown as the tree root are no longer duplicated in Quick Access, and the sidebar was tightened to 288 px with 28 px rows.
+- Tests: 46 library tests unchanged (all passing).
+
 ## 0.2.6
 
 - Sidebar redesign: explorer-style header with an image-count pill and consistent toolbar buttons, a clickable breadcrumb path bar with a parent-folder button, and a two-column Quick Access tile grid (Home/Desktop/Documents/Downloads/Pictures plus drives). The directory tree now has subtle indentation guides, selected-row accent bar, modern theme-aware selected/hover colors, count pills, loading ellipsis and improved empty/scanning states.
