@@ -49,6 +49,7 @@ impl ImageViewer {
             focus_handle: cx.focus_handle(),
             focus_requested: false,
             initial_load_started: false,
+            bench: None,
             cache: Vec::new(),
             cache_budget,
             cache_max_entries,
@@ -1242,6 +1243,7 @@ impl ImageViewer {
         self.offset = point(px(0.), px(0.));
         self.note = None;
         self.clear_roi();
+        self.bench_on_set_image();
     }
 
     /// 清空 ROI 状态（切图时调用）；在途结果由代际守卫丢弃

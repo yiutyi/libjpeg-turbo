@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Diagnostics: added the self-driving `--bench --bench-fixtures <dir> [--bench-out <file>]` mode. It measures startup stages, first-frame-to-first-image latency, next/previous navigation p50/p95, large-image decode wall time (JPEG/PNG/WebP/TIFF/BMP), single-directory scanning, and archive listing, writing a JSON report. Added `scripts/bench_fixtures.py` (Pillow) to generate deterministic fixtures and a `benchmark` GitHub Actions job that runs after the Windows build and publishes `TurboView-benchmark` plus a job summary.
+
 ## 0.2.7
 
 - Sidebar feedback pass: removed the stacked card look and the per-item Quick Access background bars. The sidebar is now one continuous flat surface (no section borders, Quick Access heading, or count pill backgrounds): compact toolbar, borderless clickable breadcrumb, quick-access rows flowing directly into the directory tree with hover-only feedback, and tree rows spanning the full width with a subtle selected tint and left accent.

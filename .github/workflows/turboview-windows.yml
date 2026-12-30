@@ -195,3 +195,81 @@ jobs:
           files: |
             dist/TurboView-windows-x64.zip
             dist/TurboView-windows-x64.zip.sha256
+  benchmark:
+    needs: build
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install Pillow
+        run: python -m pip install --quiet --disable-pip-version-check pillow
+
+      - name: Generate benchmark fixtures
+        run: python turboview/scripts/bench_fixtures.py bench/fixtures
+
+      - name: Download portable artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: TurboView-windows-x64
+          path: bench/dist
+
+      - name: Run built-in benchmark
+        run: |
+          Expand-Archive -Path "bench/dist/TurboView-windows-x64.zip" -DestinationPath "bench/program" -Force
+          $exe = (Resolve-Path "bench/program/TurboView/turboview.exe").Path
+          $fixtures = Join-Path $env:GITHUB_WORKSPACE "bench/fixtures"
+          $out = Join-Path $env:GITHUB_WORKSPACE "bench/bench.json"
+          $p = Start-Process -FilePath $exe -ArgumentList @("--bench", "--bench-fixtures", $fixtures, "--bench-out", $out) -PassThru -WorkingDirectory (Split-Path $exe)
+          if (-not $p.WaitForExit(120000)) {
+            try { $p.Kill() } catch {}
+            throw "benchmark timed out after 120s"
+          }
+          $p.Refresh()
+          Write-Host "benchmark exit code: $($p.ExitCode)"
+          if ($p.ExitCode -ne 0) { throw "benchmark exited with code $($p.ExitCode)" }
+          if (-not (Test-Path $out)) { throw "benchmark did not write bench.json" }
+          $json = Get-Content $out -Raw | ConvertFrom-Json
+          if ($json.PSObject.Properties.Name -contains "error") { throw "benchmark error: $($json.error)" }
+          Write-Host "--- bench.json ---"
+          Get-Content $out
+
+          function Fmt-Ms($value) {
+            if ($null -eq $value) { return "n/a" }
+            return ([double]$value).ToString("0.0")
+          }
+          $startup = $json.startup
+          $nav = $json.nav
+          $decodeLines = @()
+          foreach ($item in $json.decode.items) {
+            $decodeLines += "| $($item.file) | $(Fmt-Ms $item.median_wall_ms) ms | $(Fmt-Ms $item.reported_decode_ms) ms | $($item.out) |"
+          }
+          $summary = @(
+            "### TurboView benchmark ($($json.version))",
+            "",
+            "- CPU: $($json.platform.processor) ($($json.platform.logical_cpus) logical CPUs)",
+            "- Startup: window created $(Fmt-Ms $startup.window_created_ms) ms; first image visible $(Fmt-Ms $startup.first_image_visible_ms) ms; after window $(Fmt-Ms $startup.first_image_after_window_ms) ms",
+            "- Navigation ($($nav.count) steps): p50 $(Fmt-Ms $nav.p50_ms) ms; p95 $(Fmt-Ms $nav.p95_ms) ms; min $(Fmt-Ms $nav.min_ms) ms; max $(Fmt-Ms $nav.max_ms) ms",
+            "- Scan: $($json.scan.entries) images in $(Fmt-Ms $json.scan.ms) ms; archive: $($json.archive.images) images in $(Fmt-Ms $json.archive.ms) ms",
+            "",
+            "| Decode sample | Median wall | Reported decode | Output |",
+            "| --- | ---: | ---: | --- |"
+          ) + $decodeLines
+          $summary | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+
+      - name: Upload benchmark report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: TurboView-benchmark
+          path: |
+            bench/bench.json
+            bench/program/TurboView/logs/perf.log
+          if-no-files-found: ignore

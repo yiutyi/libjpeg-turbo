@@ -22,6 +22,7 @@ impl Render for ImageViewer {
                 self.goto(index, cx);
             }
         }
+        self.bench_on_render(window, cx);
 
         let viewport = window.viewport_size();
         // 记录视口物理尺寸：解码尺寸按它自适应（逻辑点 × DPI 缩放）

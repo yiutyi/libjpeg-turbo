@@ -19,6 +19,7 @@
 
 mod actions;
 mod app;
+mod bench;
 mod decode;
 mod icons;
 mod input;
@@ -210,6 +211,8 @@ struct ImageViewer {
     focus_handle: FocusHandle,
     focus_requested: bool,
     initial_load_started: bool,
+    /// `--bench` 脚本状态；普通启动为 None
+    bench: Option<bench::UiBench>,
     cache: Vec<(PathBuf, CacheEntry)>,
     /// 缓存字节预算（按可用内存自适应，低配机不再硬吃 256MB）
     cache_budget: usize,
@@ -341,25 +344,43 @@ fn fatal_exit(context: &str, detail: &str) -> ! {
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     let mut smoke_test = false;
+    let mut bench_mode = false;
+    let mut bench_fixtures: Option<PathBuf> = None;
+    let mut bench_out: Option<PathBuf> = None;
     let mut version_only = false;
     let mut initial_path: Option<PathBuf> = None;
-    for arg in args.iter().skip(1) {
-        match arg.as_str() {
+    let mut arg_ix = 1;
+    while arg_ix < args.len() {
+        match args[arg_ix].as_str() {
             "--smoke-test" => smoke_test = true,
+            "--bench" => bench_mode = true,
+            "--bench-fixtures" => {
+                if arg_ix + 1 < args.len() {
+                    bench_fixtures = Some(PathBuf::from(&args[arg_ix + 1]));
+                    arg_ix += 1;
+                }
+            }
+            "--bench-out" => {
+                if arg_ix + 1 < args.len() {
+                    bench_out = Some(PathBuf::from(&args[arg_ix + 1]));
+                    arg_ix += 1;
+                }
+            }
             "--version" => {
                 version_only = true;
                 break;
             }
-            _ if !arg.starts_with("--") && initial_path.is_none() => {
+            arg if !arg.starts_with("--") && initial_path.is_none() => {
                 initial_path = Some(PathBuf::from(arg));
             }
             _ => {}
         }
+        arg_ix += 1;
     }
     // 日志默认关闭：普通启动不创建 logs/、不写文件。
-    // 只有显式诊断模式（--smoke-test / --version）或设置
+    // 只有显式诊断模式（--smoke-test / --bench / --version）或设置
     // TURBOVIEW_LOG / TURBOVIEW_LOG_DIR / TV_TRACE 才开启。
-    logging::init_with_diagnostics(smoke_test || version_only);
+    logging::init_with_diagnostics(smoke_test || bench_mode || version_only);
     logging::install_panic_hook();
     logging::info("startup");
     logging::trace("entry");
@@ -377,8 +398,19 @@ fn main() {
     win32::set_per_monitor_dpi_aware();
     logging::trace("dpi aware");
     logging::mark("dpi_aware");
+    bench::stage("dpi_aware");
     if smoke_test {
         let _ = std::fs::remove_file(logging::log_dir().join("smoke-ready.txt"));
+    }
+    // 内置性能基准：`--bench --bench-fixtures <dir>`；无夹具时只测启动与窗口。
+    let bench_state = if bench_mode {
+        let out_path = bench_out.unwrap_or_else(|| logging::log_dir().join("bench.json"));
+        Some(bench::UiBench::new(bench_fixtures, out_path))
+    } else {
+        None
+    };
+    if initial_path.is_none() {
+        initial_path = bench_state.as_ref().and_then(bench::UiBench::nav_dir);
     }
     // 目录参数 → 打开该根（惰性扫第一层）；压缩包参数 → 包内图片列表；
     // 文件参数 → 立即显示 + 扫其所在目录
@@ -407,8 +439,8 @@ fn main() {
 
     // 首次启动询问是否注册为 jpg/png 默认图片查看器；已注册或用户拒绝后不再打扰。
     // smoke 测试跳过任何交互弹窗，避免 CI 无人值守时卡住。
-    if smoke_test {
-        logging::trace("default viewer prompt skipped (smoke test)");
+    if smoke_test || bench_mode {
+        logging::trace("default viewer prompt skipped (smoke/bench test)");
     } else if let Ok(exe) = std::env::current_exe() {
         win32::maybe_prompt_default_viewer(&exe);
         logging::trace("default viewer prompt handled");
@@ -479,6 +511,7 @@ fn main() {
     }
     logging::trace("predecode thread spawned");
     logging::mark("predecode_started");
+    bench::stage("predecode_started");
 
     // 标题带 " - TurboView" 后缀：伪全屏 FindWindowW 靠标题找窗口，
     // 后缀降低与资源管理器等同名窗口撞车的概率
@@ -499,10 +532,12 @@ fn main() {
     };
     logging::trace("platform ready");
     logging::mark("platform_ready");
+    bench::stage("platform_ready");
     let app = gpui::Application::with_platform(platform);
     app.run(move |cx: &mut App| {
         logging::trace("app.run enter");
         logging::mark("app_run_enter");
+        bench::stage("app_run_enter");
         cx.init_colors();
 
         cx.bind_keys([
@@ -571,6 +606,7 @@ fn main() {
                     // 认领通道必须在第一次 goto 之前挂上，否则预热结果赶不上首帧
                     viewer.preload = preload;
                     viewer.preload_path = preload_shared.clone();
+                    viewer.bench = bench_state;
                     match &initial_path {
                         Some(p) if p.is_dir() => viewer.open_root(p.clone(), cx),
                         Some(p) if archive::is_archive(p) => viewer.open_archive(p.clone(), cx),
@@ -594,9 +630,24 @@ fn main() {
         }
         logging::trace("window created");
         logging::mark("window_created");
+        bench::stage("window_created");
 
         cx.activate(true);
         logging::trace("window activated");
+
+        // 基准看门狗：解码/导航卡住时也要留下 JSON 报告并以失败收尾。
+        if bench_mode {
+            cx.spawn(async move |cx: &mut AsyncApp| {
+                cx.background_executor()
+                    .timer(Duration::from_secs(60))
+                    .await;
+                if !bench::is_done() {
+                    bench::write_timeout("benchmark did not finish within 60 seconds");
+                    cx.update(|cx| cx.quit());
+                }
+            })
+            .detach();
+        }
 
         // 自动化冒烟：等首帧渲染并上屏后写 smoke-ready.txt，然后自动退出。
         // 用于 GitHub Actions / 本地验证"能真正打开窗口并渲染首帧"。
@@ -644,6 +695,10 @@ fn main() {
     logging::info("exit");
     if smoke_test && !logging::log_dir().join("smoke-ready.txt").exists() {
         logging::error("smoke test failed: smoke-ready.txt not produced");
+        std::process::exit(1);
+    }
+    if bench_mode && !bench::is_done() {
+        bench::write_timeout("event loop exited before benchmark completed");
         std::process::exit(1);
     }
 }

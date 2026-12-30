@@ -49,6 +49,19 @@ The Windows x64 portable build statically links the MSVC C/C++ runtime and does 
 - Ctrl+C / Ctrl+Shift+C: copy image / copy path
 - Ctrl+E: reveal in Explorer
 
+## Built-in benchmark
+
+TurboView includes a self-driving benchmark harness for startup and navigation diagnostics:
+
+```powershell
+python scripts/bench_fixtures.py bench-fixtures
+.\turboview.exe --bench --bench-fixtures bench-fixtures --bench-out bench.json
+```
+
+The fixture script requires Pillow and writes `nav/` (8 small JPEGs), `decode/` (large JPEG/PNG/WebP/TIFF/BMP samples), `scan/` (400 files) and `archive/bench.zip` (300 entries). `--bench` opens `nav/` first, measures startup until the first image is displayed, then switches through the remaining images and reports p50/p95 latency; it also measures decode time for each large sample, single-directory scanning and archive listing. Results are written as JSON to `--bench-out` (default: `logs/bench.json` next to the executable).
+
+GitHub Actions runs this benchmark in a separate Windows job after every build and uploads `TurboView-benchmark` (JSON report plus job summary). Hosted runners use virtualized CPUs and a virtual display adapter, so absolute numbers are not comparable to a desktop GPU; use them for relative regressions on the same runner.
+
 ## Building from source
 
 Prerequisites (Windows x64):
