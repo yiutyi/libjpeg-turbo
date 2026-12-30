@@ -216,6 +216,9 @@ struct ImageViewer {
     /// DirectWrite 冷启动加载中文回退字体与首帧字形栅格化动辄数百 ms，
     /// 先让窗口和首图尽快上屏，再在下一帧补齐界面。
     chrome_ready: bool,
+    /// 上一帧（快速首帧阶段）是否已经把图片画进场景；用来判断还需要不需要
+    /// 先补一帧"只有图片、无文字"的帧让首图立刻上屏。
+    boot_last_frame_had_image: bool,
     /// chrome_ready 的兜底定时器是否已启动（空目录/慢解码也在 150ms 后出完整界面）。
     chrome_timer_started: bool,
     /// 完整界面第一帧是否已呈现（bench 导航计时从这之后开始）。

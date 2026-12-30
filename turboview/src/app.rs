@@ -50,6 +50,7 @@ impl ImageViewer {
             focus_requested: false,
             initial_load_started: false,
             chrome_ready: false,
+            boot_last_frame_had_image: false,
             chrome_timer_started: false,
             ui_full_presented: false,
             bench: None,

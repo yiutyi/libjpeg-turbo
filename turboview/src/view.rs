@@ -632,7 +632,8 @@ impl Render for ImageViewer {
             render_started.elapsed().as_secs_f64() * 1000.0
         ));
         if !self.chrome_ready {
-            // 首帧不排文字；下一帧若已有图就立刻切完整界面。
+            self.boot_last_frame_had_image = self.current.is_some();
+            // 首帧不排文字；先把已有图片单独画一帧上屏，再切完整界面。
             if !self.chrome_timer_started {
                 self.chrome_timer_started = true;
                 cx.spawn(async move |this, cx| {
@@ -650,7 +651,10 @@ impl Render for ImageViewer {
             }
             cx.on_next_frame(window, |this, _w, cx| {
                 if !this.chrome_ready && this.current.is_some() {
-                    this.chrome_ready = true;
+                    if this.boot_last_frame_had_image {
+                        // 这一帧已经带着图片上屏，下一帧再补齐文字界面。
+                        this.chrome_ready = true;
+                    }
                     cx.notify();
                 }
             });
