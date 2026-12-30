@@ -327,6 +327,9 @@ impl PlatformTextSystem for DirectWriteTextSystem {
         _font_id: FontId,
         _font_size: Pixels,
     ) -> TextRenderingMode {
+        if std::env::var_os("TV_GRAYSCALE_TEXT").is_some() {
+            return TextRenderingMode::Grayscale;
+        }
         if self.components.system_subpixel_rendering {
             TextRenderingMode::Subpixel
         } else {
@@ -570,6 +573,7 @@ impl DirectWriteState {
             self.layout_line_scratch.extend(text.encode_utf16());
             let text_wide = &*self.layout_line_scratch;
 
+            let __tv_t_format = std::time::Instant::now();
             let mut utf8_offset = 0usize;
             let mut utf16_offset = 0u32;
             let text_layout = {
@@ -610,6 +614,7 @@ impl DirectWriteState {
 
                 layout
             };
+            let __tv_after_layout = __tv_t_format.elapsed().as_secs_f64() * 1000.0;
 
             let (ascent, descent) = {
                 let mut first_metrics = [DWRITE_LINE_METRICS::default(); 4];
@@ -656,12 +661,27 @@ impl DirectWriteState {
                 runs: &mut runs,
                 width: 0.0,
             };
+            let __tv_before_draw = std::time::Instant::now();
             text_layout.Draw(
                 Some((&raw mut renderer_context).cast::<c_void>().cast_const()),
                 &components.text_renderer.0,
                 0.0,
                 0.0,
             )?;
+            let __tv_draw_ms = __tv_before_draw.elapsed().as_secs_f64() * 1000.0;
+            let __tv_total_ms = __tv_start.elapsed().as_secs_f64() * 1000.0;
+            if __tv_total_ms > 1.0 {
+                tv_dw_log(
+                    "layout_steps",
+                    &format!(
+                        "text={:?} format_and_layout={:.2} draw={:.2}",
+                        text.chars().take(16).collect::<String>(),
+                        __tv_after_layout,
+                        __tv_draw_ms
+                    ),
+                    __tv_total_ms,
+                );
+            }
             let width = px(renderer_context.width);
 
             let layout = LineLayout {
@@ -1616,6 +1636,7 @@ impl IDWriteTextRenderer_Impl for TextRenderer_Impl {
             ));
         };
 
+        let __tv_cb = std::time::Instant::now();
         let font_face_key = font_face.cast::<IUnknown>().unwrap().as_raw().addr();
         let font_id = context
             .text_system
@@ -1626,8 +1647,11 @@ impl IDWriteTextRenderer_Impl for TextRenderer_Impl {
             // so create a new font from it and cache it accordingly. The usual culprit here seems to be Segoe UI Symbol
             .map_or_else(
                 || {
+                    let __tv_f1 = std::time::Instant::now();
                     let font = font_face_to_font(font_face, &self.locale)
                         .ok_or_else(|| Error::new(DWRITE_E_NOFONT, "Failed to create font"))?;
+                    let __tv_f1_ms = __tv_f1.elapsed().as_secs_f64() * 1000.0;
+                    let __tv_f2 = std::time::Instant::now();
                     let font_id = match context.text_system.font_to_font_id.get(&font) {
                         Some(&font_id) => font_id,
                         None => context
@@ -1635,6 +1659,17 @@ impl IDWriteTextRenderer_Impl for TextRenderer_Impl {
                             .select_and_cache_font(context.components, &font)
                             .ok_or_else(|| Error::new(DWRITE_E_NOFONT, "Failed to create font"))?,
                     };
+                    let __tv_f2_ms = __tv_f2.elapsed().as_secs_f64() * 1000.0;
+                    if __tv_f1_ms + __tv_f2_ms > 1.0 {
+                        tv_dw_log(
+                            "font_resolve",
+                            &format!(
+                                "font_face_to_font={:.2} select={:.2} family={:?}",
+                                __tv_f1_ms, __tv_f2_ms, font.family
+                            ),
+                            __tv_f1_ms + __tv_f2_ms,
+                        );
+                    }
                     context
                         .text_system
                         .font_info_cache
