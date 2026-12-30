@@ -455,7 +455,7 @@ impl Render for ImageViewer {
                 .border_t_1()
                 .border_color(colors.border)
         } else {
-            let status_bar = div()
+            div()
                 .id("status-bar")
                 .w_full()
                 .flex_shrink_0()
@@ -501,8 +501,7 @@ impl Render for ImageViewer {
                         .items_center()
                         .gap(px(6.0))
                         .children(badges.into_iter()),
-                );
-            status_bar
+                )
         };
 
         // ---------- 侧边栏 ----------
