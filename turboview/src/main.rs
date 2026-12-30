@@ -395,14 +395,8 @@ fn main() {
     }
     // 必须第一个调用：PerMonitorV2 DPI 感知。否则 125%+ 缩放的屏幕上
     // 窗口按 1:1 物理像素渲染，“最大化”只占屏幕左上角一小块。
-    win32::set_per_monitor_dpi_aware();
-    logging::trace("dpi aware");
-    logging::mark("dpi_aware");
-    bench::stage("dpi_aware");
-    if smoke_test {
-        let _ = std::fs::remove_file(logging::log_dir().join("smoke-ready.txt"));
-    }
     // 内置性能基准：`--bench --bench-fixtures <dir>`；无夹具时只测启动与窗口。
+    // 必须在 dpi_aware 打点之前激活，否则第一个阶段会被漏记。
     let bench_state = if bench_mode {
         let out_path = bench_out.unwrap_or_else(|| logging::log_dir().join("bench.json"));
         Some(bench::UiBench::new(bench_fixtures, out_path))
@@ -411,6 +405,13 @@ fn main() {
     };
     if initial_path.is_none() {
         initial_path = bench_state.as_ref().and_then(bench::UiBench::nav_dir);
+    }
+    win32::set_per_monitor_dpi_aware();
+    logging::trace("dpi aware");
+    logging::mark("dpi_aware");
+    bench::stage("dpi_aware");
+    if smoke_test {
+        let _ = std::fs::remove_file(logging::log_dir().join("smoke-ready.txt"));
     }
     // 目录参数 → 打开该根（惰性扫第一层）；压缩包参数 → 包内图片列表；
     // 文件参数 → 立即显示 + 扫其所在目录
