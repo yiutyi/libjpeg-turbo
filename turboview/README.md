@@ -1,4 +1,4 @@
-# TurboView 0.2.8
+# TurboView 0.2.9
 
 TurboView is a Windows x64 image viewer built with Rust, GPUI and libjpeg-turbo.
 
@@ -24,7 +24,10 @@ The Windows x64 portable build statically links the MSVC C/C++ runtime and does 
 - Flat, Explorer-style directory sidebar: one continuous surface with a compact toolbar, clickable breadcrumb path bar with parent navigation, a borderless Quick Access list (Home, OneDrive auto-detected from Windows settings, common folders and non-current drives), indentation guides, selected-row accent and plain-text image/archive counts, scanning feedback and virtualized lazy directory tree scanning for large libraries.
 - Adjacent-image prefetch, bounded pending work, decode-result generation checks and cooperative task cancellation.
 - Preview, viewport-sized decode and ROI detail loading.
-- Fullscreen, system-theme initialization, image dimensions and Windows application icon.
+- Window title follows the current image filename (or `archive › entry`) as you navigate with the wheel, keyboard, slideshow, delete or directory changes.
+- Fullscreen toggled by F, the status-bar button, or a middle-mouse-button press in the image area.
+- Status-bar delete button immediately right of the fullscreen button; it and the Delete key move the current image to the Recycle Bin (archive entries are read-only and disable the button).
+- System-theme initialization, image dimensions and Windows application icon.
 
 ## Important implementation boundaries
 
@@ -46,7 +49,8 @@ The Windows x64 portable build statically links the MSVC C/C++ runtime and does 
 - R: random image
 - S: toggle slideshow
 - A: pause / resume the current animated GIF
-- Delete: move current image to the Recycle Bin
+- Delete: move current image to the Recycle Bin (same action as the status-bar trash button)
+- Middle mouse button (in the image area): toggle fullscreen
 - Ctrl+C / Ctrl+Shift+C: copy image / copy path
 - Ctrl+E: reveal in Explorer
 

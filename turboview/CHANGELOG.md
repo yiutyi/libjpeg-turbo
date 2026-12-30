@@ -4,6 +4,12 @@
 
 - Diagnostics: added the self-driving `--bench --bench-fixtures <dir> [--bench-out <file>]` mode. It measures startup stages, first-frame-to-first-image latency, next/previous navigation p50/p95, large-image decode wall time (JPEG/PNG/WebP/TIFF/BMP), single-directory scanning, and archive listing, writing a JSON report. Added `scripts/bench_fixtures.py` (Pillow) to generate deterministic fixtures and a `benchmark` GitHub Actions job that runs after the Windows build and publishes `TurboView-benchmark` plus a job summary.
 
+## 0.2.9
+
+- Status bar: added a trash button immediately right of the fullscreen button. Clicking it moves the current image to the Recycle Bin and advances to the next image at the same position, matching the existing Delete-key behavior. The button is dimmed and inert when there is no current image or the current item is inside an archive (archive entries have no standalone file to delete).
+- Input: middle mouse button pressed over the image area now toggles fullscreen, sharing state with F and the status-bar fullscreen button. The Delete key remains bound to the same delete action as the new button.
+- Window title: the top-left window title now updates whenever the current image changes (wheel/keyboard navigation, slideshow, deletion, directory switch), showing the current file name or `archive › entry` for archive items.
+
 ## 0.2.8
 
 - Fast startup (progressive first frame): the first frame now paints only the window background, sidebar/status-bar placeholders and any already-decoded image, with no text shaping or glyph rasterization. Once that frame is on screen, a text-free image frame is presented if needed, then the full sidebar/status-bar UI is laid out on the next frame (150 ms fallback timer for empty folders/unfinished decodes). On the Windows CI benchmark this cut `window_created` from ~467 ms to ~71 ms and first-image-visible from ~522 ms to ~211 ms (cold DirectWrite font fallback + glyph analysis had been 400-840 ms of the first frame).

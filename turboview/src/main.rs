@@ -6,7 +6,7 @@
 //! - 压缩包（zip/7z/rar）内图片直接浏览：只读目录 + 按需解压单条目到内存
 //! - 滚轮以光标为锚点缩放、左键拖拽平移、0=适应窗口、1=原始大小
 //! - 左右方向键/空格切换同目录图片，后台预取相邻图片（LRU 缓存）
-//! - F 切换全屏，Shift+F 切换快速解码（FASTDCT + FASTUPSAMPLE）
+//! - F / 鼠标中键切换全屏，Shift+F 切换快速解码（FASTDCT + FASTUPSAMPLE）
 //! - 支持把图片文件/压缩包直接拖入窗口
 //! - 侧边栏目录树（资源管理器风格）：图片计数与工具栏（刷新 / 折叠全部 / 定位 /
 //!   在资源管理器中打开 / 隐藏）、可点击面包屑路径条与上级按钮、双列"快速访问"
@@ -330,12 +330,14 @@ struct ImageViewer {
     folder_icons: [[Arc<RenderImage>; 2]; 2],
     /// 状态栏主题图标：[明暗]，显示当前所处主题
     theme_icons: [Arc<RenderImage>; 2],
-    /// 状态栏图标：[明暗][压缩包、随机、幻灯片、原图、全屏]，启动时栅格化
-    status_icons: [[Arc<RenderImage>; 5]; 2],
+    /// 状态栏图标：[明暗][压缩包、随机、幻灯片、原图、全屏、删除]，启动时栅格化
+    status_icons: [[Arc<RenderImage>; 6]; 2],
     /// About 浮层是否显示（点击状态栏 P logo 切换）
     about_visible: bool,
     /// 全屏时右上角关闭按钮的 X 图标：[明暗]
     close_icons: [Arc<RenderImage>; 2],
+    /// 最近一次写入平台窗口标题的文本（仅变化时调用 SetWindowTextW）
+    last_window_title: String,
 }
 
 /// 启动失败：写错误日志、弹可见提示框，然后非零退出。

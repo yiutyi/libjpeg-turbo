@@ -11,6 +11,12 @@ impl Render for ImageViewer {
             self.focus_requested = true;
             window.focus(&self.focus_handle, cx);
         }
+        // 顶部标题同步：滚轮/键盘翻页、删除、切换目录后，左上角文件名立即跟随当前图。
+        let title = self.current_window_title();
+        if self.last_window_title != title {
+            window.set_window_title(&title);
+            self.last_window_title = title;
+        }
         // 首次渲染：加载初始图片
         if !self.initial_load_started {
             trace("first render");
@@ -122,6 +128,7 @@ impl Render for ImageViewer {
             // 鼠标交互只挂图片区：侧边栏点击/滚轮不会干扰缩放平移
             .on_mouse_down(MouseButton::Left, cx.listener(Self::on_mouse_down))
             .on_mouse_down(MouseButton::Right, cx.listener(Self::on_mouse_down))
+            .on_mouse_down(MouseButton::Middle, cx.listener(Self::on_mouse_down))
             .on_mouse_move(cx.listener(Self::on_mouse_move))
             .on_mouse_up(MouseButton::Left, cx.listener(Self::on_mouse_up))
             .on_click(cx.listener(Self::on_image_click))
@@ -408,6 +415,46 @@ impl Render for ImageViewer {
                     MouseButton::Left,
                     cx.listener(|this, _: &MouseDownEvent, w, cx| {
                         this.toggle_fullscreen(w, cx);
+                    }),
+                )
+                .into_any_element(),
+        );
+
+        // 删除按钮：位于全屏按钮右侧，点击把当前图片移入回收站。
+        // 没有当前图或当前是压缩包内条目（无独立磁盘文件）时置灰且不响应。
+        let can_delete = self
+            .current_path()
+            .is_some_and(|path| split_virtual(path).is_none());
+        badges.push(
+            div()
+                .id("delete-image")
+                .h(px(22.0))
+                .flex()
+                .flex_row()
+                .items_center()
+                .justify_center()
+                .gap(px(4.0))
+                .px_1()
+                .text_xs()
+                .rounded_sm()
+                .bg(colors.container)
+                .opacity(if can_delete { 1.0 } else { 0.35 })
+                .cursor_pointer()
+                .hover(|s| s.opacity(if can_delete { 0.85 } else { 0.35 }))
+                .child(
+                    img(ImageSource::Render(
+                        self.status_icons[self.dark_mode as usize][5].clone(),
+                    ))
+                    .w(px(15.0))
+                    .h(px(15.0))
+                    .flex_shrink_0(),
+                )
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |this, _: &MouseDownEvent, _w, cx| {
+                        if can_delete {
+                            this.delete_current_image(cx);
+                        }
                     }),
                 )
                 .into_any_element(),

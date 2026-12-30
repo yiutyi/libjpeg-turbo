@@ -13,6 +13,11 @@ impl ImageViewer {
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.delete_current_image(cx);
+    }
+
+    /// 状态栏删除按钮 / Delete 键共用：把当前图片移入回收站，并前进到相邻位置。
+    pub(crate) fn delete_current_image(&mut self, cx: &mut Context<Self>) {
         let Some(path) = self.current_path().map(Path::to_path_buf) else {
             return;
         };
@@ -261,16 +266,18 @@ impl ImageViewer {
         cx.quit();
     }
 
-    /// 左键按下：记录拖拽起点；右键按下：上一张（随机模式下退回历史）
+    /// 左键按下：记录拖拽起点；右键按下：上一张（随机模式下退回历史）；
+    /// 中键按下：切换全屏（与 F / 状态栏全屏按钮共用同一状态）。
     pub(crate) fn on_mouse_down(
         &mut self,
         event: &MouseDownEvent,
-        _: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         match event.button {
             MouseButton::Left => self.drag = Some((event.position, self.offset)),
             MouseButton::Right => self.nav_prev(cx),
+            MouseButton::Middle => self.toggle_fullscreen(window, cx),
             _ => {}
         }
     }

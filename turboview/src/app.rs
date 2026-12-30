@@ -127,6 +127,7 @@ impl ImageViewer {
                     make_mono_icon(ICON_SLIDESHOW, 20, 0x64748B),
                     make_mono_icon(ICON_ORIGINAL, 20, 0x64748B),
                     make_mono_icon(ICON_FULLSCREEN, 20, 0x64748B),
+                    make_mono_icon(ICON_DELETE, 20, 0x64748B),
                 ],
                 [
                     make_mono_icon(ICON_ARCHIVE, 20, 0xAAB4C3),
@@ -134,6 +135,7 @@ impl ImageViewer {
                     make_mono_icon(ICON_SLIDESHOW, 20, 0xAAB4C3),
                     make_mono_icon(ICON_ORIGINAL, 20, 0xAAB4C3),
                     make_mono_icon(ICON_FULLSCREEN, 20, 0xAAB4C3),
+                    make_mono_icon(ICON_DELETE, 20, 0xAAB4C3),
                 ],
             ],
             about_visible: false,
@@ -141,6 +143,7 @@ impl ImageViewer {
                 make_mono_icon(ICON_CLOSE, 20, 0x5A5A5A),
                 make_mono_icon(ICON_CLOSE, 20, 0xC8C8C8),
             ],
+            last_window_title: String::new(),
         };
         viewer.spawn_watch_pump(cx);
         viewer
@@ -168,6 +171,15 @@ impl ImageViewer {
 
     pub(crate) fn current_path(&self) -> Option<&Path> {
         self.images.get(self.index).map(|p| p.as_ref())
+    }
+
+    /// 顶部窗口标题：当前图片文件名（压缩包条目显示 "包名 › 条目名"）。
+    /// 文件名为空时保留应用名，避免标题只剩 " - TurboView"。
+    pub(crate) fn current_window_title(&self) -> String {
+        match self.current_path() {
+            Some(path) => format!("{} - TurboView", display_name(path)),
+            None => "TurboView".to_string(),
+        }
     }
 
     /// 切换到指定索引并加载
