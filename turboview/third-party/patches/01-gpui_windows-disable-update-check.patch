@@ -17,3 +17,19 @@
              result.context("Failed to get system font collection")?
          };
          let custom_font_set = unsafe { components.builder.CreateFontSet()? };
+@@ -338,12 +342,13 @@
+ 
+         let mut font_id = select_font(self, font);
+         if font_id.is_none() {
+-            // try updating system fonts and reselect
++            // TurboView: 与构造期一致，这里也不强制刷新系统字体缓存。
++            // 只有请求的字体族缺失时才会走到这里，强刷会同步卡住 UI 线程。
+             let mut collection = None;
+             let font_collection_updated = unsafe {
+                 components
+                     .factory
+-                    .GetSystemFontCollection(false, &mut collection, true)
++                    .GetSystemFontCollection(false, &mut collection, false)
+             }
+             .log_err()
+             .is_some();

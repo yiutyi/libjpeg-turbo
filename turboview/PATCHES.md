@@ -6,7 +6,7 @@
 
 | 文件 | 目标 | 改动 | 原因 |
 | --- | --- | --- | --- |
-| `01-gpui_windows-disable-update-check.patch` | `third-party/zed/crates/gpui_windows/src/direct_write.rs` | `GetSystemFontCollection(true, …)` → `false` | 启动时不重建 DirectWrite 系统字体缓存，冷启动约省 200ms |
+| `01-gpui_windows-disable-update-check.patch` | `third-party/zed/crates/gpui_windows/src/direct_write.rs` | 构造期 `GetSystemFontCollection(true, …)` → `false`；`select_and_cache_font` 缺失字体回退分支同样不再强刷缓存 | 启动/缺失字体时不重建 DirectWrite 系统字体缓存，避免同步卡住 UI 线程 |
 | `02-gpui_windows-debug-embed-shaders.patch` | `third-party/zed/crates/gpui_windows/src/{directx_renderer.rs,build.rs}` | debug 构建用 `include_str!` 把 HLSL 编进二进制，再用 `D3DCompile` 内存编译；非 Windows 主机交叉编译 release 时置 `gpui_runtime_shaders`，同样走运行时编译 | 原实现从 `CARGO_MANIFEST_DIR` 读源码目录，exe 换机器运行会 panic；Linux 上交叉编译 release 时无法运行 `fxc.exe` |
 | `03-gpui_windows-direct-manipulation-optional.patch` | `third-party/zed/crates/gpui_windows/src/{window,events}.rs` | `DirectManipulationHandler` 改为 `Option`，初始化失败只 warn | Wine / Server Core / 精简触摸栈下窗口仍能打开，触控板手势降级 |
 | `04-unrar_sys-cross-compile-isnt.patch` | `third-party/unrar_sys/build.rs` | 从 `FILES` 移除 `isnt`，仅在 `CARGO_CFG_TARGET_OS == windows` 时追加 `vendor/unrar/isnt.cpp` | `cfg!(windows)` 取的是编译脚本所在宿主机；Linux 交叉编译 Windows 时会漏编 `isnt.cpp` |

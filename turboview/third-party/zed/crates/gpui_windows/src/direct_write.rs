@@ -26,27 +26,6 @@ use windows_numerics::Vector2;
 use crate::*;
 use gpui::*;
 
-/// Temporary benchmark-only timing probe: enabled by `TV_GPUI_TRACE`.
-fn tv_dw_log(label: &str, detail: &str, elapsed_ms: f64) {
-    if std::env::var_os("TV_GPUI_TRACE").is_none() {
-        return;
-    }
-    if let Ok(exe) = std::env::current_exe() {
-        if let Some(parent) = exe.parent() {
-            let dir = parent.join("logs");
-            let _ = std::fs::create_dir_all(&dir);
-            use std::io::Write as _;
-            if let Ok(mut file) = std::fs::OpenOptions::new()
-                .create(true)
-                .append(true)
-                .open(dir.join("perf.log"))
-            {
-                let _ = writeln!(file, "[dw] {label}: {elapsed_ms:.2} ms ({detail})");
-            }
-        }
-    }
-}
-
 #[derive(Debug)]
 struct FontInfo {
     font_family_h: HSTRING,
@@ -363,9 +342,8 @@ impl DirectWriteState {
 
         let mut font_id = select_font(self, font);
         if font_id.is_none() {
-            // TurboView: 与 DirectWriteTextSystem::new 一致，不做强制系统字体缓存刷新。
-            // 缺失字体直接走 GPUI 的 fallback 栈，避免首次排版时卡 200ms 以上。
-            tv_dw_log("font_missing", &format!("{}", font.family), 0.0);
+            // TurboView: 与构造期一致，这里也不强制刷新系统字体缓存。
+            // 只有请求的字体族缺失时才会走到这里，强刷会同步卡住 UI 线程。
             let mut collection = None;
             let font_collection_updated = unsafe {
                 components
@@ -379,9 +357,6 @@ impl DirectWriteState {
             }
             font_id = select_font(self, font);
         };
-        if font_id.is_none() {
-            tv_dw_log("font_still_missing", &format!("{}", font.family), 0.0);
-        }
         let font_id = font_id?;
         self.font_to_font_id.insert(font.clone(), font_id);
         Some(font_id)
@@ -558,7 +533,6 @@ impl DirectWriteState {
         font_size: Pixels,
         font_runs: &[FontRun],
     ) -> Result<LineLayout> {
-        let __tv_start = std::time::Instant::now();
         if font_runs.is_empty() {
             return Ok(LineLayout {
                 font_size,
@@ -570,7 +544,6 @@ impl DirectWriteState {
             self.layout_line_scratch.extend(text.encode_utf16());
             let text_wide = &*self.layout_line_scratch;
 
-            let __tv_t_format = std::time::Instant::now();
             let mut utf8_offset = 0usize;
             let mut utf16_offset = 0u32;
             let text_layout = {
@@ -611,7 +584,6 @@ impl DirectWriteState {
 
                 layout
             };
-            let __tv_after_layout = __tv_t_format.elapsed().as_secs_f64() * 1000.0;
 
             let (ascent, descent) = {
                 let mut first_metrics = [DWRITE_LINE_METRICS::default(); 4];
@@ -658,49 +630,22 @@ impl DirectWriteState {
                 runs: &mut runs,
                 width: 0.0,
             };
-            let __tv_before_draw = std::time::Instant::now();
             text_layout.Draw(
                 Some((&raw mut renderer_context).cast::<c_void>().cast_const()),
                 &components.text_renderer.0,
                 0.0,
                 0.0,
             )?;
-            let __tv_draw_ms = __tv_before_draw.elapsed().as_secs_f64() * 1000.0;
-            let __tv_total_ms = __tv_start.elapsed().as_secs_f64() * 1000.0;
-            if __tv_total_ms > 1.0 {
-                tv_dw_log(
-                    "layout_steps",
-                    &format!(
-                        "text={:?} format_and_layout={:.2} draw={:.2}",
-                        text.chars().take(16).collect::<String>(),
-                        __tv_after_layout,
-                        __tv_draw_ms
-                    ),
-                    __tv_total_ms,
-                );
-            }
             let width = px(renderer_context.width);
 
-            let layout = LineLayout {
+            Ok(LineLayout {
                 font_size,
                 width,
                 ascent,
                 descent,
                 runs,
                 len: text.len(),
-            };
-            let glyphs: usize = layout.runs.iter().map(|run| run.glyphs.len()).sum();
-            tv_dw_log(
-                "layout_line",
-                &format!(
-                    "len={} glyphs={} text={:?}",
-                    text.len(),
-                    glyphs,
-                    text.chars().take(16).collect::<String>()
-                ),
-                __tv_start.elapsed().as_secs_f64() * 1000.0,
-            );
-            Ok(layout)
+            })
         }
     }
 
@@ -766,7 +711,6 @@ impl DirectWriteState {
             / gpui::SUBPIXEL_VARIANTS_Y as f32
             / params.scale_factor;
 
-        let __tv_cgra = std::time::Instant::now();
         let mut rendering_mode = DWRITE_RENDERING_MODE1::default();
         let mut grid_fit_mode = DWRITE_GRID_FIT_MODE::default();
         unsafe {
@@ -784,7 +728,6 @@ impl DirectWriteState {
                 &mut grid_fit_mode,
             )?;
         }
-        let __tv_recommend = __tv_cgra.elapsed().as_secs_f64() * 1000.0;
         let rendering_mode = match rendering_mode {
             DWRITE_RENDERING_MODE1_OUTLINE => DWRITE_RENDERING_MODE1_NATURAL_SYMMETRIC,
             m => m,
@@ -796,7 +739,6 @@ impl DirectWriteState {
             DWRITE_TEXT_ANTIALIAS_MODE_GRAYSCALE
         };
 
-        let __tv_create_start = std::time::Instant::now();
         let glyph_analysis = unsafe {
             components.factory.CreateGlyphRunAnalysis(
                 &glyph_run,
@@ -809,23 +751,6 @@ impl DirectWriteState {
                 baseline_origin_y,
             )
         }?;
-        let __tv_create = __tv_create_start.elapsed().as_secs_f64() * 1000.0;
-        let __tv_total = __tv_cgra.elapsed().as_secs_f64() * 1000.0;
-        if __tv_total > 0.25 {
-            tv_dw_log(
-                "cgra",
-                &format!(
-                    "font={} glyph={} size={} subpixel={} recommend={:.2} create={:.2}",
-                    params.font_id.0,
-                    params.glyph_id.0,
-                    params.font_size,
-                    params.subpixel_rendering,
-                    __tv_recommend,
-                    __tv_create
-                ),
-                __tv_total,
-            );
-        }
         Ok(glyph_analysis)
     }
 
@@ -834,7 +759,6 @@ impl DirectWriteState {
         components: &DirectWriteComponents,
         params: &RenderGlyphParams,
     ) -> Result<Bounds<DevicePixels>> {
-        let __tv_rb = std::time::Instant::now();
         let glyph_analysis = self.create_glyph_run_analysis(components, params)?;
 
         let texture_type = if params.subpixel_rendering {
@@ -851,25 +775,13 @@ impl DirectWriteState {
                 size: size(0.into(), 0.into()),
             })
         } else {
-            let __tv_bounds = Bounds {
+            Ok(Bounds {
                 origin: point(bounds.left.into(), bounds.top.into()),
                 size: size(
                     (bounds.right - bounds.left).into(),
                     (bounds.bottom - bounds.top).into(),
                 ),
-            };
-            let __tv_ms = __tv_rb.elapsed().as_secs_f64() * 1000.0;
-            if __tv_ms > 0.25 {
-                tv_dw_log(
-                    "raster_bounds",
-                    &format!(
-                        "font={} glyph={} size={} subpixel={}",
-                        params.font_id.0, params.glyph_id.0, params.font_size, params.subpixel_rendering
-                    ),
-                    __tv_ms,
-                );
-            }
-            Ok(__tv_bounds)
+            })
         }
     }
 
@@ -892,7 +804,6 @@ impl DirectWriteState {
         params: &RenderGlyphParams,
         glyph_bounds: Bounds<DevicePixels>,
     ) -> Result<(Size<DevicePixels>, Vec<u8>)> {
-        let __tv_start = std::time::Instant::now();
         if glyph_bounds.size.width.0 == 0 || glyph_bounds.size.height.0 == 0 {
             anyhow::bail!("glyph bounds are empty");
         }
@@ -911,14 +822,6 @@ impl DirectWriteState {
             self.rasterize_monochrome(components, params, glyph_bounds)?
         };
 
-        tv_dw_log(
-            "rasterize_glyph",
-            &format!(
-                "font={} glyph={} size={:.1}",
-                params.font_id.0, params.glyph_id.0, params.font_size
-            ),
-            __tv_start.elapsed().as_secs_f64() * 1000.0,
-        );
         Ok((glyph_bounds.size, bitmap_data))
     }
 
@@ -1633,7 +1536,6 @@ impl IDWriteTextRenderer_Impl for TextRenderer_Impl {
             ));
         };
 
-        let __tv_cb = std::time::Instant::now();
         let font_face_key = font_face.cast::<IUnknown>().unwrap().as_raw().addr();
         let font_id = context
             .text_system
@@ -1644,11 +1546,8 @@ impl IDWriteTextRenderer_Impl for TextRenderer_Impl {
             // so create a new font from it and cache it accordingly. The usual culprit here seems to be Segoe UI Symbol
             .map_or_else(
                 || {
-                    let __tv_f1 = std::time::Instant::now();
                     let font = font_face_to_font(font_face, &self.locale)
                         .ok_or_else(|| Error::new(DWRITE_E_NOFONT, "Failed to create font"))?;
-                    let __tv_f1_ms = __tv_f1.elapsed().as_secs_f64() * 1000.0;
-                    let __tv_f2 = std::time::Instant::now();
                     let font_id = match context.text_system.font_to_font_id.get(&font) {
                         Some(&font_id) => font_id,
                         None => context
@@ -1656,17 +1555,6 @@ impl IDWriteTextRenderer_Impl for TextRenderer_Impl {
                             .select_and_cache_font(context.components, &font)
                             .ok_or_else(|| Error::new(DWRITE_E_NOFONT, "Failed to create font"))?,
                     };
-                    let __tv_f2_ms = __tv_f2.elapsed().as_secs_f64() * 1000.0;
-                    if __tv_f1_ms + __tv_f2_ms > 1.0 {
-                        tv_dw_log(
-                            "font_resolve",
-                            &format!(
-                                "font_face_to_font={:.2} select={:.2} family={:?}",
-                                __tv_f1_ms, __tv_f2_ms, font.family
-                            ),
-                            __tv_f1_ms + __tv_f2_ms,
-                        );
-                    }
                     context
                         .text_system
                         .font_info_cache

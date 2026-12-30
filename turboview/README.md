@@ -1,4 +1,4 @@
-# TurboView 0.2.7
+# TurboView 0.2.8
 
 TurboView is a Windows x64 image viewer built with Rust, GPUI and libjpeg-turbo.
 
@@ -17,7 +17,8 @@ The Windows x64 portable build statically links the MSVC C/C++ runtime and does 
 ## Included capabilities
 
 - Fast JPEG decoding through the libjpeg-turbo SIMD path.
-- PNG, BMP, GIF, WebP, TIFF, TGA, PNM and ICO image support through the image decoding stack.
+- WIC hardware-independent scaled decoding for BMP, TIFF, WebP and PNG (WIC fallback when the libpng-style fast path bails), with automatic fallback to the `image` crate; GIF/TGA/PNM/ICO remain on the `image` crate.
+- Fast startup: the first frame paints only the window shell and any ready image (no text shaping), so the window and first image appear immediately; the full sidebar/status-bar UI is laid out on the following frame.
 - ZIP, 7z and RAR archive browsing. Opening an archive directly confines next/previous, random and slideshow navigation to its image entries; in directory browsing, archive entries expand inline.
 - Animated GIF playback with automatic playback, pause/resume (`A` key or the clickable status-bar badge), frame-count/canvas/memory limits, and graceful fallback to the static first frame when an animation is too large.
 - Flat, Explorer-style directory sidebar: one continuous surface with a compact toolbar, clickable breadcrumb path bar with parent navigation, a borderless Quick Access list (Home, OneDrive auto-detected from Windows settings, common folders and non-current drives), indentation guides, selected-row accent and plain-text image/archive counts, scanning feedback and virtualized lazy directory tree scanning for large libraries.
@@ -27,7 +28,7 @@ The Windows x64 portable build statically links the MSVC C/C++ runtime and does 
 
 ## Important implementation boundaries
 
-- The Windows Imaging Component (WIC) decoder is experimental and is not enabled in the production image-loading path.
+- The Windows Imaging Component (WIC) decoder is enabled by default (`wic-decode` feature) and runs on the worker decode thread; JPEG keeps the libjpeg-turbo SIMD path. WebP WIC decoding still performs full-frame work on some Windows builds and is the slowest of the large-image formats.
 - Cancellation is cooperative at task boundaries. Third-party decoder calls already in progress cannot currently be interrupted.
 - Animated GIF frames are decoded only for the current image and are not kept in the LRU cache; navigating back re-decodes the animation.
 - Performance and memory use vary with image formats, storage devices, network shares and available GPU memory.
