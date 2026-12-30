@@ -25,6 +25,11 @@ struct SidebarPalette {
     cloud: gpui::Rgba,
 }
 
+/// 首帧占位用的侧边栏表面色（与完整侧边栏背景一致，避免切界面时闪色）。
+pub(crate) fn sidebar_surface_color(dark: bool) -> gpui::Rgba {
+    SidebarPalette::new(dark).surface
+}
+
 impl SidebarPalette {
     fn new(dark: bool) -> Self {
         if dark {

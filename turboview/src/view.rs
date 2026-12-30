@@ -1,6 +1,7 @@
 //! Render trait 实现：主界面布局、图片区、状态栏、About 浮层与全屏退出按钮。
 
 use super::*;
+use crate::sidebar::sidebar_surface_color;
 use gpui::prelude::*;
 
 impl Render for ImageViewer {
@@ -155,6 +156,8 @@ impl Render for ImageViewer {
                     );
                 }
             }
+        } else if !self.chrome_ready {
+            // 快速首帧：不排任何文字（中文字形冷启动是启动最大开销）。
         } else if let Some(err) = &self.error {
             image_area = image_area.child(
                 div()
@@ -442,9 +445,19 @@ impl Render for ImageViewer {
                 .into_any_element(),
         ];
 
-        let status_bar = div()
-            .id("status-bar")
-            .w_full()
+        let status_bar = if !self.chrome_ready {
+            div()
+                .id("status-bar-placeholder")
+                .w_full()
+                .flex_shrink_0()
+                .h(px(30.0))
+                .bg(colors.container)
+                .border_t_1()
+                .border_color(colors.border)
+        } else {
+            let status_bar = div()
+                .id("status-bar")
+                .w_full()
             .flex_shrink_0()
             .h(px(30.0))
             .bg(colors.container)
@@ -489,17 +502,30 @@ impl Render for ImageViewer {
                     .gap(px(6.0))
                     .children(badges.into_iter()),
             );
+            status_bar
+        };
 
         // ---------- 侧边栏 ----------
         let sidebar = if self.sidebar_visible {
-            Some(self.render_sidebar(&colors, cx))
+            if !self.chrome_ready {
+                Some(
+                    div()
+                        .w(px(SIDEBAR_WIDTH))
+                        .h_full()
+                        .flex_shrink_0()
+                        .bg(sidebar_surface_color(self.dark_mode))
+                        .into_any_element(),
+                )
+            } else {
+                Some(self.render_sidebar(&colors, cx))
+            }
         } else {
             None
         };
 
         // ---------- 全屏右上角 X 关闭按钮 ----------
         // 真全屏后无标题栏，需要一个可点击的退出入口；ESC/F 仍可用。
-        let close_btn = if self.fullscreen {
+        let close_btn = if self.fullscreen && self.chrome_ready {
             Some(
                 div()
                     .id("fullscreen-close")
@@ -606,6 +632,37 @@ impl Render for ImageViewer {
             "render body {:.2} ms",
             render_started.elapsed().as_secs_f64() * 1000.0
         ));
+        if !self.chrome_ready {
+            // 首帧不排文字；下一帧若已有图就立刻切完整界面。
+            if !self.chrome_timer_started {
+                self.chrome_timer_started = true;
+                cx.spawn(async move |this, cx| {
+                    cx.background_executor()
+                        .timer(Duration::from_millis(150))
+                        .await;
+                    let _ = this.update(cx, |this, cx| {
+                        if !this.chrome_ready {
+                            this.chrome_ready = true;
+                            cx.notify();
+                        }
+                    });
+                })
+                .detach();
+            }
+            cx.on_next_frame(window, |this, _w, cx| {
+                if !this.chrome_ready && this.current.is_some() {
+                    this.chrome_ready = true;
+                    cx.notify();
+                }
+            });
+        } else if !self.ui_full_presented {
+            cx.on_next_frame(window, |this, _w, cx| {
+                if !this.ui_full_presented {
+                    this.ui_full_presented = true;
+                    this.bench_maybe_start_nav(cx);
+                }
+            });
+        }
         div()
             .id("root")
             .relative()

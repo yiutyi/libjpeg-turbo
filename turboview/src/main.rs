@@ -211,6 +211,15 @@ struct ImageViewer {
     focus_handle: FocusHandle,
     focus_requested: bool,
     initial_load_started: bool,
+    /// 启动渐进渲染：false = 首帧只画窗口底与已就绪图片（不排任何文字），
+    /// true = 完整界面（侧边栏/状态栏/提示文案）。
+    /// DirectWrite 冷启动加载中文回退字体与首帧字形栅格化动辄数百 ms，
+    /// 先让窗口和首图尽快上屏，再在下一帧补齐界面。
+    chrome_ready: bool,
+    /// chrome_ready 的兜底定时器是否已启动（空目录/慢解码也在 150ms 后出完整界面）。
+    chrome_timer_started: bool,
+    /// 完整界面第一帧是否已呈现（bench 导航计时从这之后开始）。
+    ui_full_presented: bool,
     /// `--bench` 脚本状态；普通启动为 None
     bench: Option<bench::UiBench>,
     cache: Vec<(PathBuf, CacheEntry)>,

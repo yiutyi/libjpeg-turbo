@@ -220,7 +220,7 @@ impl ImageViewer {
                 if let Some(b) = self.bench.as_mut() {
                     b.first_image_visible_ms = Some(logging::now_ms());
                 }
-                self.bench_begin_nav(cx);
+                self.bench_maybe_start_nav(cx);
             }
             BenchArm::Nav => {
                 if let Some(b) = self.bench.as_mut() {
@@ -233,6 +233,21 @@ impl ImageViewer {
             }
             BenchArm::FinishOnly => self.bench_finish(cx),
         }
+    }
+
+    /// 完整界面首帧呈现后再启动导航基准，避免把一次性的 UI 首帧排版算进翻页延迟。
+    pub(crate) fn bench_maybe_start_nav(&mut self, cx: &mut Context<Self>) {
+        let Some(b) = self.bench.as_ref() else {
+            return;
+        };
+        if !self.ui_full_presented
+            || b.first_image_visible_ms.is_none()
+            || b.nav_start_ms.is_some()
+            || b.nav_done > 0
+        {
+            return;
+        }
+        self.bench_begin_nav(cx);
     }
 
     fn bench_begin_nav(&mut self, cx: &mut Context<Self>) {

@@ -327,9 +327,6 @@ impl PlatformTextSystem for DirectWriteTextSystem {
         _font_id: FontId,
         _font_size: Pixels,
     ) -> TextRenderingMode {
-        if std::env::var_os("TV_GRAYSCALE_TEXT").is_some() {
-            return TextRenderingMode::Grayscale;
-        }
         if self.components.system_subpixel_rendering {
             TextRenderingMode::Subpixel
         } else {
