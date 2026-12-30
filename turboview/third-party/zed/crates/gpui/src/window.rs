@@ -359,6 +359,26 @@ thread_local! {
 /// message pumping in the Windows window procedure), instead of running a
 /// nested draw or panicking on the already-borrowed App.
 /// Temporary benchmark-only timing probe: enabled by `TV_GPUI_TRACE`.
+fn tv_paint_trace(label: &str, detail: &str, elapsed_ms: f64) {
+    if std::env::var_os("TV_GPUI_TRACE").is_none() {
+        return;
+    }
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(parent) = exe.parent() {
+            let dir = parent.join("logs");
+            let _ = std::fs::create_dir_all(&dir);
+            use std::io::Write as _;
+            if let Ok(mut file) = std::fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(dir.join("perf.log"))
+            {
+                let _ = writeln!(file, "[paint] {label}: {elapsed_ms:.2} ms ({detail})");
+            }
+        }
+    }
+}
+
 fn tv_draw_trace(label: &str, started: std::time::Instant) {
     if std::env::var_os("TV_GPUI_TRACE").is_none() {
         return;
@@ -4776,6 +4796,7 @@ impl Window {
         font_size: Pixels,
         color: Hsla,
     ) -> Result<()> {
+        let __tv_paint = std::time::Instant::now();
         self.invalidator.debug_assert_paint();
 
         let element_opacity = self.element_opacity();
@@ -4842,6 +4863,14 @@ impl Window {
                     transformation: TransformationMatrix::unit(),
                 });
             }
+        }
+        let __tv_ms = __tv_paint.elapsed().as_secs_f64() * 1000.0;
+        if __tv_ms > 0.25 {
+            tv_paint_trace(
+                "paint_glyph",
+                &format!("font={} glyph={} size={}", font_id.0, glyph_id.0, font_size),
+                __tv_ms,
+            );
         }
         Ok(())
     }

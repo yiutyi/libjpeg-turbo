@@ -675,7 +675,12 @@ impl DirectWriteState {
             let glyphs: usize = layout.runs.iter().map(|run| run.glyphs.len()).sum();
             tv_dw_log(
                 "layout_line",
-                &format!("len={} glyphs={}", text.len(), glyphs),
+                &format!(
+                    "len={} glyphs={} text={:?}",
+                    text.len(),
+                    glyphs,
+                    text.chars().take(16).collect::<String>()
+                ),
                 __tv_start.elapsed().as_secs_f64() * 1000.0,
             );
             Ok(layout)
@@ -744,6 +749,7 @@ impl DirectWriteState {
             / gpui::SUBPIXEL_VARIANTS_Y as f32
             / params.scale_factor;
 
+        let __tv_cgra = std::time::Instant::now();
         let mut rendering_mode = DWRITE_RENDERING_MODE1::default();
         let mut grid_fit_mode = DWRITE_GRID_FIT_MODE::default();
         unsafe {
@@ -761,6 +767,7 @@ impl DirectWriteState {
                 &mut grid_fit_mode,
             )?;
         }
+        let __tv_recommend = __tv_cgra.elapsed().as_secs_f64() * 1000.0;
         let rendering_mode = match rendering_mode {
             DWRITE_RENDERING_MODE1_OUTLINE => DWRITE_RENDERING_MODE1_NATURAL_SYMMETRIC,
             m => m,
@@ -772,6 +779,7 @@ impl DirectWriteState {
             DWRITE_TEXT_ANTIALIAS_MODE_GRAYSCALE
         };
 
+        let __tv_create_start = std::time::Instant::now();
         let glyph_analysis = unsafe {
             components.factory.CreateGlyphRunAnalysis(
                 &glyph_run,
@@ -784,6 +792,23 @@ impl DirectWriteState {
                 baseline_origin_y,
             )
         }?;
+        let __tv_create = __tv_create_start.elapsed().as_secs_f64() * 1000.0;
+        let __tv_total = __tv_cgra.elapsed().as_secs_f64() * 1000.0;
+        if __tv_total > 0.25 {
+            tv_dw_log(
+                "cgra",
+                &format!(
+                    "font={} glyph={} size={} subpixel={} recommend={:.2} create={:.2}",
+                    params.font_id.0,
+                    params.glyph_id.0,
+                    params.font_size,
+                    params.subpixel_rendering,
+                    __tv_recommend,
+                    __tv_create
+                ),
+                __tv_total,
+            );
+        }
         Ok(glyph_analysis)
     }
 
@@ -792,6 +817,7 @@ impl DirectWriteState {
         components: &DirectWriteComponents,
         params: &RenderGlyphParams,
     ) -> Result<Bounds<DevicePixels>> {
+        let __tv_rb = std::time::Instant::now();
         let glyph_analysis = self.create_glyph_run_analysis(components, params)?;
 
         let texture_type = if params.subpixel_rendering {
@@ -808,13 +834,25 @@ impl DirectWriteState {
                 size: size(0.into(), 0.into()),
             })
         } else {
-            Ok(Bounds {
+            let __tv_bounds = Bounds {
                 origin: point(bounds.left.into(), bounds.top.into()),
                 size: size(
                     (bounds.right - bounds.left).into(),
                     (bounds.bottom - bounds.top).into(),
                 ),
-            })
+            };
+            let __tv_ms = __tv_rb.elapsed().as_secs_f64() * 1000.0;
+            if __tv_ms > 0.25 {
+                tv_dw_log(
+                    "raster_bounds",
+                    &format!(
+                        "font={} glyph={} size={} subpixel={}",
+                        params.font_id.0, params.glyph_id.0, params.font_size, params.subpixel_rendering
+                    ),
+                    __tv_ms,
+                );
+            }
+            Ok(__tv_bounds)
         }
     }
 
