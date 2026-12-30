@@ -26,6 +26,27 @@ use windows_numerics::Vector2;
 use crate::*;
 use gpui::*;
 
+/// Temporary benchmark-only timing probe: enabled by `TV_GPUI_TRACE`.
+fn tv_dw_log(label: &str, detail: &str, elapsed_ms: f64) {
+    if std::env::var_os("TV_GPUI_TRACE").is_none() {
+        return;
+    }
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(parent) = exe.parent() {
+            let dir = parent.join("logs");
+            let _ = std::fs::create_dir_all(&dir);
+            use std::io::Write as _;
+            if let Ok(mut file) = std::fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(dir.join("perf.log"))
+            {
+                let _ = writeln!(file, "[dw] {label}: {elapsed_ms:.2} ms ({detail})");
+            }
+        }
+    }
+}
+
 #[derive(Debug)]
 struct FontInfo {
     font_family_h: HSTRING,
@@ -342,12 +363,14 @@ impl DirectWriteState {
 
         let mut font_id = select_font(self, font);
         if font_id.is_none() {
-            // try updating system fonts and reselect
+            // TurboView: 与 DirectWriteTextSystem::new 一致，不做强制系统字体缓存刷新。
+            // 缺失字体直接走 GPUI 的 fallback 栈，避免首次排版时卡 200ms 以上。
+            tv_dw_log("font_missing", &format!("{}", font.family), 0.0);
             let mut collection = None;
             let font_collection_updated = unsafe {
                 components
                     .factory
-                    .GetSystemFontCollection(false, &mut collection, true)
+                    .GetSystemFontCollection(false, &mut collection, false)
             }
             .log_err()
             .is_some();
@@ -356,6 +379,9 @@ impl DirectWriteState {
             }
             font_id = select_font(self, font);
         };
+        if font_id.is_none() {
+            tv_dw_log("font_still_missing", &format!("{}", font.family), 0.0);
+        }
         let font_id = font_id?;
         self.font_to_font_id.insert(font.clone(), font_id);
         Some(font_id)
@@ -532,6 +558,7 @@ impl DirectWriteState {
         font_size: Pixels,
         font_runs: &[FontRun],
     ) -> Result<LineLayout> {
+        let __tv_start = std::time::Instant::now();
         if font_runs.is_empty() {
             return Ok(LineLayout {
                 font_size,
@@ -637,14 +664,21 @@ impl DirectWriteState {
             )?;
             let width = px(renderer_context.width);
 
-            Ok(LineLayout {
+            let layout = LineLayout {
                 font_size,
                 width,
                 ascent,
                 descent,
                 runs,
                 len: text.len(),
-            })
+            };
+            let glyphs: usize = layout.runs.iter().map(|run| run.glyphs.len()).sum();
+            tv_dw_log(
+                "layout_line",
+                &format!("len={} glyphs={}", text.len(), glyphs),
+                __tv_start.elapsed().as_secs_f64() * 1000.0,
+            );
+            Ok(layout)
         }
     }
 
@@ -803,6 +837,7 @@ impl DirectWriteState {
         params: &RenderGlyphParams,
         glyph_bounds: Bounds<DevicePixels>,
     ) -> Result<(Size<DevicePixels>, Vec<u8>)> {
+        let __tv_start = std::time::Instant::now();
         if glyph_bounds.size.width.0 == 0 || glyph_bounds.size.height.0 == 0 {
             anyhow::bail!("glyph bounds are empty");
         }
@@ -821,6 +856,14 @@ impl DirectWriteState {
             self.rasterize_monochrome(components, params, glyph_bounds)?
         };
 
+        tv_dw_log(
+            "rasterize_glyph",
+            &format!(
+                "font={} glyph={} size={:.1}",
+                params.font_id.0, params.glyph_id.0, params.font_size
+            ),
+            __tv_start.elapsed().as_secs_f64() * 1000.0,
+        );
         Ok((glyph_bounds.size, bitmap_data))
     }
 
