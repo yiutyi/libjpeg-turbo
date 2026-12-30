@@ -31,10 +31,6 @@ pub(crate) fn activate(out_path: PathBuf) {
     let _ = OUT_PATH.set(out_path);
 }
 
-pub(crate) fn is_active() -> bool {
-    ACTIVE.load(Ordering::Relaxed)
-}
-
 pub(crate) fn is_done() -> bool {
     DONE.load(Ordering::Relaxed)
 }
