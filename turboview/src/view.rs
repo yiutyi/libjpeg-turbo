@@ -458,50 +458,50 @@ impl Render for ImageViewer {
             let status_bar = div()
                 .id("status-bar")
                 .w_full()
-            .flex_shrink_0()
-            .h(px(30.0))
-            .bg(colors.container)
-            .border_t_1()
-            .border_color(colors.border)
-            .flex()
-            .flex_row()
-            .items_center()
-            .px_3()
-            .gap(px(10.0))
-            .text_xs()
-            .text_color(colors.text)
-            .children(status_leading.into_iter())
-            // 左侧：P 字 logo（品牌位图，彩色）；点击弹出 About
-            .child(
-                div()
-                    .id("about-toggle")
-                    .cursor_pointer()
-                    .rounded_sm()
-                    .hover(|s| s.opacity(0.75))
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(|this, _: &MouseDownEvent, _w, cx| {
-                            this.about_visible = !this.about_visible;
-                            cx.notify();
-                        }),
-                    )
-                    .child(
-                        img(ImageSource::Render(self.logo.clone()))
-                            .w(px(17.0))
-                            .h(px(17.0))
-                            .flex_shrink_0(),
-                    ),
-            )
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .gap(px(6.0))
-                    .children(badges.into_iter()),
-            );
+                .flex_shrink_0()
+                .h(px(30.0))
+                .bg(colors.container)
+                .border_t_1()
+                .border_color(colors.border)
+                .flex()
+                .flex_row()
+                .items_center()
+                .px_3()
+                .gap(px(10.0))
+                .text_xs()
+                .text_color(colors.text)
+                .children(status_leading.into_iter())
+                // 左侧：P 字 logo（品牌位图，彩色）；点击弹出 About
+                .child(
+                    div()
+                        .id("about-toggle")
+                        .cursor_pointer()
+                        .rounded_sm()
+                        .hover(|s| s.opacity(0.75))
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(|this, _: &MouseDownEvent, _w, cx| {
+                                this.about_visible = !this.about_visible;
+                                cx.notify();
+                            }),
+                        )
+                        .child(
+                            img(ImageSource::Render(self.logo.clone()))
+                                .w(px(17.0))
+                                .h(px(17.0))
+                                .flex_shrink_0(),
+                        ),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap(px(6.0))
+                        .children(badges.into_iter()),
+                );
             status_bar
         };
 
