@@ -368,7 +368,8 @@ fn build_report(b: &mut UiBench, viewport_px: (f32, f32)) -> String {
     ));
     out.push_str("  },\n");
 
-    // ---- 解码基准（在 UI 线程收尾阶段同步跑，不污染启动/导航计时）----
+    // ---- 解码基准（放到独立工作线程：与真实预取/解码线程一致，
+    // 也避免 UI 线程的 OLE STA 影响 WIC 等解码器的 COM 初始化）----
     let vp = if viewport_px.0 > 0.0 && viewport_px.1 > 0.0 {
         viewport_px
     } else {
@@ -378,52 +379,65 @@ fn build_report(b: &mut UiBench, viewport_px: (f32, f32)) -> String {
     out.push_str("  \"decode\": {\n");
     out.push_str(&format!("    \"max_dim\": {},\n", decode_max_dim));
     out.push_str("    \"items\": [\n");
-    let mut decode_items: Vec<String> = Vec::new();
-    if let Some(dir) = &b.decode_dir {
-        let mut files: Vec<PathBuf> = std::fs::read_dir(dir)
-            .into_iter()
-            .flatten()
-            .flatten()
-            .map(|e| e.path())
-            .filter(|p| p.is_file())
-            .collect();
-        files.sort();
-        for path in files {
-            let name = path
-                .file_name()
-                .map(|n| n.to_string_lossy().into_owned())
-                .unwrap_or_default();
-            let bytes = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
-            let mut walls = Vec::new();
-            let mut reported_decode_ms = 0.0;
-            let mut dims = String::from("null");
-            for _ in 0..DECODE_RUNS {
-                let started = Instant::now();
-                match decode_any(&path, false, decode_max_dim) {
-                    Ok(d) => {
-                        walls.push(started.elapsed().as_secs_f64() * 1000.0);
-                        reported_decode_ms = d.decode_ms;
-                        dims = format!("\"{}x{}\"", d.width, d.height);
-                    }
-                    Err(e) => {
-                        b.errors.push(format!("decode {name}: {e:#}"));
-                        break;
+    let decode_dir = b.decode_dir.clone();
+    let (decode_items, decode_errors) = std::thread::scope(|scope| {
+        scope
+            .spawn(move || {
+                let mut items: Vec<String> = Vec::new();
+                let mut errors: Vec<String> = Vec::new();
+                if let Some(dir) = decode_dir {
+                    let mut files: Vec<PathBuf> = std::fs::read_dir(dir)
+                        .into_iter()
+                        .flatten()
+                        .flatten()
+                        .map(|e| e.path())
+                        .filter(|p| p.is_file())
+                        .collect();
+                    files.sort();
+                    for path in files {
+                        let name = path
+                            .file_name()
+                            .map(|n| n.to_string_lossy().into_owned())
+                            .unwrap_or_default();
+                        let bytes = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
+                        let mut walls = Vec::new();
+                        let mut reported_decode_ms = 0.0;
+                        let mut dims = String::from("null");
+                        for _ in 0..DECODE_RUNS {
+                            let started = Instant::now();
+                            match decode_any(&path, false, decode_max_dim) {
+                                Ok(d) => {
+                                    walls.push(started.elapsed().as_secs_f64() * 1000.0);
+                                    reported_decode_ms = d.decode_ms;
+                                    dims = format!("\"{}x{}\"", d.width, d.height);
+                                }
+                                Err(e) => {
+                                    errors.push(format!("decode {name}: {e:#}"));
+                                    break;
+                                }
+                            }
+                        }
+                        walls.sort_by(|a, b| {
+                            a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal)
+                        });
+                        items.push(format!(
+                            "      {{\"file\": \"{}\", \"bytes\": {}, \"runs\": {}, \"min_wall_ms\": {}, \"median_wall_ms\": {}, \"reported_decode_ms\": {}, \"out\": {}}}",
+                            json_escape(&name),
+                            bytes,
+                            walls.len(),
+                            json_opt(walls.first().copied()),
+                            json_opt(median(&walls)),
+                            json_f64(reported_decode_ms),
+                            dims
+                        ));
                     }
                 }
-            }
-            walls.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
-            decode_items.push(format!(
-                "      {{\"file\": \"{}\", \"bytes\": {}, \"runs\": {}, \"min_wall_ms\": {}, \"median_wall_ms\": {}, \"reported_decode_ms\": {}, \"out\": {}}}",
-                json_escape(&name),
-                bytes,
-                walls.len(),
-                json_opt(walls.first().copied()),
-                json_opt(median(&walls)),
-                json_f64(reported_decode_ms),
-                dims
-            ));
-        }
-    }
+                (items, errors)
+            })
+            .join()
+            .unwrap_or_default()
+    });
+    b.errors.extend(decode_errors);
     out.push_str(&decode_items.join(",\n"));
     out.push('\n');
     out.push_str("    ]\n");

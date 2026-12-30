@@ -223,6 +223,7 @@ jobs:
 
       - name: Run built-in benchmark
         run: |
+          $env:TV_GPUI_TRACE = "1"
           Expand-Archive -Path "bench/dist/TurboView-windows-x64.zip" -DestinationPath "bench/program" -Force
           $exe = (Resolve-Path "bench/program/TurboView/turboview.exe").Path
           $fixtures = Join-Path $env:GITHUB_WORKSPACE "bench/fixtures"

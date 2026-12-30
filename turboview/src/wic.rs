@@ -25,8 +25,9 @@ use windows::{
 };
 
 /// Decodes frame zero and scales it inside WIC before allocating the BGRA output.
+/// Returns `(src_width, src_height, out_width, out_height, bgra_pixels)`.
 /// The caller must invoke this from a worker thread, not the GPUI render thread.
-pub fn decode_scaled(path: &Path, max_dim: u32) -> Result<(u32, u32, Vec<u8>)> {
+pub fn decode_scaled(path: &Path, max_dim: u32) -> Result<(u32, u32, u32, u32, Vec<u8>)> {
     if max_dim == 0 {
         bail!("WIC max_dim must be greater than zero");
     }
@@ -144,7 +145,7 @@ pub fn decode_scaled(path: &Path, max_dim: u32) -> Result<(u32, u32, Vec<u8>)> {
             .context("copy scaled WIC pixels")?;
     }
 
-    Ok((out_width, out_height, pixels))
+    Ok((src_width, src_height, out_width, out_height, pixels))
 }
 
 struct ComApartment;

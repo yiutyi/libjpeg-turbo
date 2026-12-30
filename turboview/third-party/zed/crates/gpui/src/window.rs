@@ -358,6 +358,31 @@ thread_local! {
 /// arrive re-entrantly while a draw is already on the stack (e.g. via nested
 /// message pumping in the Windows window procedure), instead of running a
 /// nested draw or panicking on the already-borrowed App.
+/// Temporary benchmark-only timing probe: enabled by `TV_GPUI_TRACE`.
+fn tv_draw_trace(label: &str, started: std::time::Instant) {
+    if std::env::var_os("TV_GPUI_TRACE").is_none() {
+        return;
+    }
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(parent) = exe.parent() {
+            let dir = parent.join("logs");
+            let _ = std::fs::create_dir_all(&dir);
+            use std::io::Write as _;
+            if let Ok(mut file) = std::fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(dir.join("perf.log"))
+            {
+                let _ = writeln!(
+                    file,
+                    "[draw] {label}: {:.2} ms",
+                    started.elapsed().as_secs_f64() * 1000.0
+                );
+            }
+        }
+    }
+}
+
 fn draw_in_progress() -> bool {
     CURRENT_ELEMENT_ARENA.with(|current| current.get().is_some())
 }
@@ -3360,6 +3385,7 @@ impl Window {
 
         // Set up the per-App arena for element allocation during this draw.
         // This ensures that multiple test Apps have isolated arenas.
+        let __tv_draw_start = std::time::Instant::now();
         let arena_scope = ElementArenaScope::enter(&cx.element_arena);
 
         if self.platform_window.prepare_frame() {
@@ -3434,8 +3460,10 @@ impl Window {
         }
 
         self.layout_engine.as_mut().unwrap().clear();
+        let __tv_finish_start = std::time::Instant::now();
         self.text_system().finish_frame();
         self.next_frame.finish(&mut self.rendered_frame);
+        tv_draw_trace("finish_frame+swap", __tv_finish_start);
 
         self.invalidator.set_phase(DrawPhase::Focus);
         let previous_focus_path = self.rendered_frame.focus_path();
@@ -3501,6 +3529,7 @@ impl Window {
             self.debug_frame_overlay.record_frame(draw_duration);
         }
 
+        tv_draw_trace("draw_total", __tv_draw_start);
         // Exit the scope to obtain the arena-clear token this draw owes; the
         // scope's teardown itself happens in `ElementArenaScope::drop`.
         arena_scope.exit(&cx.element_arena)
@@ -3624,6 +3653,7 @@ impl Window {
         // Layout all root elements. Like the root element on the web, which
         // stretches to fill the viewport unless explicitly sized, window roots
         // fill the window when their size is `auto`.
+        let __tv_roots_start = std::time::Instant::now();
         let scale_factor = self.scale_factor();
         let mut root_element = self.root.as_ref().unwrap().clone().into_any_element();
         let root_layout_id = root_element.request_layout(self, cx);
@@ -3631,7 +3661,11 @@ impl Window {
             .as_mut()
             .unwrap()
             .stretch_auto_size_to_fill(root_layout_id, root_size, scale_factor);
+        tv_draw_trace("layout+stretch", __tv_roots_start);
+        let __tv_prepaint_start = std::time::Instant::now();
         root_element.prepaint_as_root(Point::default(), root_size.into(), self, cx);
+        tv_draw_trace("prepaint", __tv_prepaint_start);
+        let __tv_paint_start = std::time::Instant::now();
 
         #[cfg(any(feature = "inspector", debug_assertions))]
         let inspector_element = self.prepaint_inspector(_inspector_width, cx);
@@ -3679,6 +3713,8 @@ impl Window {
         } else if let Some(mut tooltip_element) = tooltip_element {
             tooltip_element.paint(self, cx);
         }
+        tv_draw_trace("paint+tail", __tv_paint_start);
+        tv_draw_trace("draw_roots_total", __tv_roots_start);
 
         #[cfg(any(feature = "inspector", debug_assertions))]
         self.paint_inspector_hitbox(cx);

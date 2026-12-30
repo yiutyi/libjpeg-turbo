@@ -5,9 +5,9 @@ edition = "2024"
 description = "TurboView - 史上最快图片浏览器 (Rust + GPUI + libjpeg-turbo SIMD)"
 
 [features]
-default = []
-# Experimental Windows Imaging Component (WIC) decoder with native scaling.
-# Keep disabled until parity and benchmark validation are complete.
+default = ["wic-decode"]
+# Windows Imaging Component (WIC) decoder with native scaling for formats whose
+# generic decoder cannot downsample while decoding (BMP/TIFF/WebP).
 wic-decode = []
 
 [dependencies]

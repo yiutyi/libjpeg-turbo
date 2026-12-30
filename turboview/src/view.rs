@@ -5,6 +5,7 @@ use gpui::prelude::*;
 
 impl Render for ImageViewer {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let render_started = Instant::now();
         // 首次渲染：抢占焦点（键盘事件才能派发到根节点）
         if !self.focus_requested {
             self.focus_requested = true;
@@ -601,6 +602,10 @@ impl Render for ImageViewer {
         // 状态栏走普通文档流：以前 absolute + bottom_0 时在部分环境下整条不渲染。
         // 注意：必须给显式宽高。size_full()=100% 在此解析不到视口（父容器高度 auto），
         // flex 会整体塌缩；显式 viewport 尺寸后 flex_1 内容行才能拿到剩余高度。
+        logging::trace(&format!(
+            "render body {:.2} ms",
+            render_started.elapsed().as_secs_f64() * 1000.0
+        ));
         div()
             .id("root")
             .relative()

@@ -59,6 +59,32 @@ pub(crate) fn decode_dim_for(viewport_px: (f32, f32)) -> u32 {
     turboview::viewport::decode_dim_for(viewport_px)
 }
 
+/// Windows WIC 原生解码 + 解码阶段缩放（仅本地文件；压缩包内条目没有路径）。
+/// WIC 不支持的格式/编解码器缺失时返回 None，由调用方回退 image crate。
+#[cfg(all(target_os = "windows", feature = "wic-decode"))]
+fn decode_with_wic(path: &Path, max_dim: u32) -> Option<Result<DecodedImage>> {
+    let start = Instant::now();
+    match wic::decode_scaled(path, max_dim) {
+        Ok((src_width, src_height, width, height, pixels)) => Some(Ok(DecodedImage {
+            width,
+            height,
+            pixels,
+            src_width,
+            src_height,
+            orientation: 1,
+            roi_x: 0,
+            roi_y: 0,
+            read_ms: 0.0,
+            decode_ms: start.elapsed().as_secs_f64() * 1000.0,
+            fast: false,
+        })),
+        Err(e) => {
+            logging::trace(&format!("wic fallback for {}: {e:#}", path.display()));
+            None
+        }
+    }
+}
+
 pub(crate) fn decode_any(path: &Path, fast: bool, max_dim: u32) -> Result<DecodedImage> {
     if let Some((archive, entry)) = split_virtual(path) {
         return decode_archive_entry(&archive, &entry, fast, max_dim);
@@ -80,8 +106,25 @@ pub(crate) fn decode_any(path: &Path, fast: bool, max_dim: u32) -> Result<Decode
         },
         Some("png") => match turbo::decode_png_fast(path, max_dim) {
             Some(d) => Ok(d),
-            None => decode_with_image_crate(path, max_dim), // 16 位/调色板/隔行等回退
+            None => {
+                // 16 位/调色板/隔行等快路径不支持的情况：优先让 WIC 边解码边缩放
+                #[cfg(all(target_os = "windows", feature = "wic-decode"))]
+                if let Some(d) = decode_with_wic(path, max_dim) {
+                    return d;
+                }
+                decode_with_image_crate(path, max_dim)
+            }
         },
+        // BMP/TIFF/WebP：image crate 只能全尺寸解码后在内存里 thumbnail，
+        // 4800×3200 会先分配 ~60MB RGBA 再缩放。WIC 可在解码器内部直接缩到
+        // 目标尺寸（编码器支持时）；缺失 WebP 扩展等环境自动回退 image crate。
+        Some("bmp") | Some("tif") | Some("tiff") | Some("webp") => {
+            #[cfg(all(target_os = "windows", feature = "wic-decode"))]
+            if let Some(d) = decode_with_wic(path, max_dim) {
+                return d;
+            }
+            decode_with_image_crate(path, max_dim)
+        }
         _ => decode_with_image_crate(path, max_dim),
     }
 }
