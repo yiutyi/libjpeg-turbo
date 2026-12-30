@@ -1,14 +1,16 @@
 [package]
 name = "turboview"
-version = "0.2.9"
+version = "0.2.10"
 edition = "2024"
 description = "TurboView - 史上最快图片浏览器 (Rust + GPUI + libjpeg-turbo SIMD)"
 
 [features]
-default = ["wic-decode"]
+default = ["wic-decode", "webp-native"]
 # Windows Imaging Component (WIC) decoder with native scaling for formats whose
-# generic decoder cannot downsample while decoding (BMP/TIFF/WebP).
+# generic decoder cannot downsample while decoding (BMP/TIFF/PNG).
 wic-decode = []
+# Native libwebp decoder with in-decoder scaling and threaded lossy decode.
+webp-native = ["dep:libwebp-sys"]
 
 [dependencies]
 anyhow = "1"
@@ -40,6 +42,7 @@ unrar = "0.5"
 [target.'cfg(target_os = "windows")'.dependencies]
 gpui = { path = "third-party/zed/crates/gpui" }
 gpui_windows = { path = "third-party/zed/crates/gpui_windows" }
+libwebp-sys = { version = "0.14.5", optional = true }
 windows = { version = "0.62.2", default-features = false, features = [
     "Win32_Foundation",
     "Win32_Graphics_Imaging",

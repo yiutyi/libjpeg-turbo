@@ -85,6 +85,32 @@ fn decode_with_wic(path: &Path, max_dim: u32) -> Option<Result<DecodedImage>> {
     }
 }
 
+/// 原生 libwebp 解码：解码器内部缩放 + 直接输出 BGRA。
+/// 动图 WebP、损坏数据或不支持的 WebP 返回 None，由 WIC / image crate 回退。
+#[cfg(all(target_os = "windows", feature = "webp-native"))]
+fn decode_with_webp(data: &[u8], read_ms: f64, max_dim: u32) -> Option<Result<DecodedImage>> {
+    let start = Instant::now();
+    match turboview::webp_native::decode_scaled(data, max_dim) {
+        Ok((src_width, src_height, width, height, pixels)) => Some(Ok(DecodedImage {
+            width,
+            height,
+            pixels,
+            src_width,
+            src_height,
+            orientation: 1,
+            roi_x: 0,
+            roi_y: 0,
+            read_ms,
+            decode_ms: start.elapsed().as_secs_f64() * 1000.0,
+            fast: false,
+        })),
+        Err(e) => {
+            logging::trace(&format!("libwebp fallback: {e:#}"));
+            None
+        }
+    }
+}
+
 pub(crate) fn decode_any(path: &Path, fast: bool, max_dim: u32) -> Result<DecodedImage> {
     if let Some((archive, entry)) = split_virtual(path) {
         return decode_archive_entry(&archive, &entry, fast, max_dim);
@@ -115,10 +141,25 @@ pub(crate) fn decode_any(path: &Path, fast: bool, max_dim: u32) -> Result<Decode
                 decode_with_image_crate(path, max_dim)
             }
         },
-        // BMP/TIFF/WebP：image crate 只能全尺寸解码后在内存里 thumbnail，
+        // WebP：原生 libwebp 在解码过程中缩放并直接输出 BGRA，避免 WIC 整帧
+        // 解码 + 缩放器 + 格式转换；动图等不支持场景回退 WIC / image crate。
+        Some("webp") => {
+            #[cfg(all(target_os = "windows", feature = "webp-native"))]
+            if let Ok(data) = std::fs::read(path)
+                && let Some(d) = decode_with_webp(&data, 0.0, max_dim)
+            {
+                return d;
+            }
+            #[cfg(all(target_os = "windows", feature = "wic-decode"))]
+            if let Some(d) = decode_with_wic(path, max_dim) {
+                return d;
+            }
+            decode_with_image_crate(path, max_dim)
+        }
+        // BMP/TIFF：image crate 只能全尺寸解码后在内存里 thumbnail，
         // 4800×3200 会先分配 ~60MB RGBA 再缩放。WIC 可在解码器内部直接缩到
-        // 目标尺寸（编码器支持时）；缺失 WebP 扩展等环境自动回退 image crate。
-        Some("bmp") | Some("tif") | Some("tiff") | Some("webp") => {
+        // 目标尺寸（编码器支持时）；缺失 WIC 扩展等环境自动回退 image crate。
+        Some("bmp") | Some("tif") | Some("tiff") => {
             #[cfg(all(target_os = "windows", feature = "wic-decode"))]
             if let Some(d) = decode_with_wic(path, max_dim) {
                 return d;
@@ -195,6 +236,13 @@ pub(crate) fn decode_bytes(
             Some(d) => Ok(d),
             None => decode_bytes_with_image_crate(data, read_ms, max_dim), // 16 位/调色板/隔行等回退
         },
+        Some("webp") => {
+            #[cfg(all(target_os = "windows", feature = "webp-native"))]
+            if let Some(d) = decode_with_webp(data, read_ms, max_dim) {
+                return d;
+            }
+            decode_bytes_with_image_crate(data, read_ms, max_dim)
+        }
         _ => decode_bytes_with_image_crate(data, read_ms, max_dim),
     }
 }

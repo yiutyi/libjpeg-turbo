@@ -18,3 +18,6 @@ pub mod scanner;
 pub mod turbo;
 #[cfg(target_os = "windows")]
 pub mod win32;
+
+#[cfg(all(target_os = "windows", feature = "webp-native"))]
+pub mod webp_native;

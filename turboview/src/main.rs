@@ -2,7 +2,7 @@
 //!
 //! 功能：
 //! - JPEG 经 libjpeg-turbo SIMD 直接解码为 BGRA（零转换、零拷贝上传 GPU）
-//! - 其他格式（PNG/BMP/GIF/WebP/TIFF/TGA/PNM/QOI/ICO）经 image crate 解码
+//! - WebP 经 libwebp 原生缩放解码；其他格式（PNG/BMP/GIF/TIFF/TGA/PNM/QOI/ICO）经 WIC/image crate 解码
 //! - 压缩包（zip/7z/rar）内图片直接浏览：只读目录 + 按需解压单条目到内存
 //! - 滚轮以光标为锚点缩放、左键拖拽平移、0=适应窗口、1=原始大小
 //! - 左右方向键/空格切换同目录图片，后台预取相邻图片（LRU 缓存）

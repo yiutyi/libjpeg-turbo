@@ -4,6 +4,10 @@
 
 - Diagnostics: added the self-driving `--bench --bench-fixtures <dir> [--bench-out <file>]` mode. It measures startup stages, first-frame-to-first-image latency, next/previous navigation p50/p95, large-image decode wall time (JPEG/PNG/WebP/TIFF/BMP), single-directory scanning, and archive listing, writing a JSON report. Added `scripts/bench_fixtures.py` (Pillow) to generate deterministic fixtures and a `benchmark` GitHub Actions job that runs after the Windows build and publishes `TurboView-benchmark` plus a job summary.
 
+## 0.2.10
+
+- WebP fast path: static WebP files (local and archive entries) now decode through the statically linked native libwebp decoder (`webp-native` feature, enabled by default) instead of WIC's full-frame pipeline. The decoder scales to the viewport-sized output during decoding (`WebPDecoderOptions::use_scaling`), enables multi-threaded lossy decoding (`use_threads`), and writes BGRA directly into the external output buffer, avoiding the extra scaler, format conversion and RGBA-to-BGRA copy. Animated WebP, unsupported bitstreams and decode errors fall back to WIC / the `image` crate; WIC remains the scaled path for BMP and TIFF.
+
 ## 0.2.9
 
 - Status bar: added a trash button immediately right of the fullscreen button. Clicking it moves the current image to the Recycle Bin and advances to the next image at the same position, matching the existing Delete-key behavior. The button is dimmed and inert when there is no current image or the current item is inside an archive (archive entries have no standalone file to delete).
