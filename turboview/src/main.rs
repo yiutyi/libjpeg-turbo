@@ -22,6 +22,7 @@ mod app;
 mod bench;
 mod decode;
 mod icons;
+mod info;
 mod input;
 mod roi;
 mod sidebar;
@@ -55,6 +56,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 use turbo::{DecodedImage, RoiRect};
 use turboview::dirtree::{DirTree, fmt_count};
+use turboview::natural::natural_path_cmp;
 use turboview::scanner::scan_one_level;
 use turboview::scheduler::{TaskPriority, TaskScheduler};
 use turboview::task::TaskRegistry;
@@ -71,6 +73,7 @@ actions!(
         ToggleFastMode,
         ToggleSidebar,
         ToggleAnimation,
+        ToggleInfo,
         RandomImage,
         ToggleSlideshow,
         ToggleFullscreen,
@@ -171,6 +174,11 @@ struct AnimFrame {
     render: Arc<RenderImage>,
     width: u32,
     height: u32,
+}
+
+/// 已读取的 EXIF 结果
+struct InfoState {
+    metadata: turboview::metadata::ImageMetadata,
 }
 
 /// 当前图是动态 GIF 时的帧序列与播放游标（仅当前图持有，不进 LRU 缓存）
@@ -302,6 +310,12 @@ struct ImageViewer {
     animation_play_gen: u64,
     /// 正在解码动图的路径（避免同一路径重复派发）
     animation_target: Option<PathBuf>,
+    /// 图片信息面板（I 键 / 状态栏图标）：按需后台读取 EXIF
+    info_visible: bool,
+    info_loading: bool,
+    info_state: Option<InfoState>,
+    /// 信息读取代际：切图/关闭面板后丢弃迟到的 EXIF 结果
+    info_gen: u64,
     /// 状态栏操作反馈（复制/删除等），切图时清除
     note: Option<String>,
     /// 直接打开的压缩包（浏览范围限定在包内）；目录内联展开浏览时为 None
@@ -330,8 +344,8 @@ struct ImageViewer {
     folder_icons: [[Arc<RenderImage>; 2]; 2],
     /// 状态栏主题图标：[明暗]，显示当前所处主题
     theme_icons: [Arc<RenderImage>; 2],
-    /// 状态栏图标：[明暗][压缩包、随机、幻灯片、原图、全屏、删除]，启动时栅格化
-    status_icons: [[Arc<RenderImage>; 6]; 2],
+    /// 状态栏图标：[明暗][压缩包、随机、幻灯片、原图、全屏、删除、信息]，启动时栅格化
+    status_icons: [[Arc<RenderImage>; 7]; 2],
     /// About 浮层是否显示（点击状态栏 P logo 切换）
     about_visible: bool,
     /// 全屏时右上角关闭按钮的 X 图标：[明暗]
@@ -504,7 +518,7 @@ fn main() {
                 // 包内首图，这里只预热"排序最靠前的图片"——不是它也无妨，
                 // 认领失败就走常规异步路径，只是白解一张。
                 first.append(&mut level.archives.clone());
-                first.sort_unstable();
+                first.sort_unstable_by(|a, b| natural_path_cmp(a, b));
                 let mut picked = None;
                 for p in first {
                     if archive::is_archive(&p) {
@@ -575,6 +589,7 @@ fn main() {
             KeyBinding::new("shift-f", ToggleFastMode, None),
             KeyBinding::new("b", ToggleSidebar, None),
             KeyBinding::new("a", ToggleAnimation, None),
+            KeyBinding::new("i", ToggleInfo, None),
             KeyBinding::new("t", ToggleTheme, None),
             KeyBinding::new("f5", RefreshTree, None),
             KeyBinding::new("r", RandomImage, None),

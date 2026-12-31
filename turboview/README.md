@@ -1,4 +1,4 @@
-# TurboView 0.2.10
+# TurboView 0.3.0
 
 TurboView is a Windows x64 image viewer built with Rust, GPUI and libjpeg-turbo.
 
@@ -16,6 +16,8 @@ The Windows x64 portable build statically links the MSVC C/C++ runtime and does 
 
 ## Included capabilities
 
+- Natural ordering for images, archive entries and sidebar folders (`img2.jpg` before `img10.jpg`, `page2` before `page10`).
+- Image info panel (`I` or the status-bar info button): file name, pixel dimensions, format, size and lazily loaded EXIF fields (camera, lens, focal length, aperture, shutter, ISO, capture time, software, artist, description); works for images inside ZIP/7z/RAR archives without slowing startup.
 - Fast JPEG decoding through the libjpeg-turbo SIMD path.
 - Native libwebp decoding for static WebP with in-decoder scaling, threaded lossy decode and direct BGRA output (automatic fallback to WIC / `image` crate for animated WebP or errors), plus WIC scaled decoding for BMP, TIFF and PNG (WIC fallback when the libpng-style fast path bails); GIF/TGA/PNM/ICO remain on the `image` crate.
 - Fast startup: the first frame paints only the window shell and any ready image (no text shaping), so the window and first image appear immediately; the full sidebar/status-bar UI is laid out on the following frame.
@@ -34,12 +36,14 @@ The Windows x64 portable build statically links the MSVC C/C++ runtime and does 
 - JPEG keeps the libjpeg-turbo SIMD path. Static WebP uses the statically linked libwebp decoder (`webp-native` feature) on the worker decode thread with in-decoder scaling and `use_threads`; animated WebP and failures fall back to WIC / `image` crate. BMP/TIFF/PNG WIC decoding remains enabled by default (`wic-decode` feature) and runs on the worker decode thread.
 - Cancellation is cooperative at task boundaries. Third-party decoder calls already in progress cannot currently be interrupted.
 - Animated GIF frames are decoded only for the current image and are not kept in the LRU cache; navigating back re-decodes the animation.
+- Image information is read only when the panel is open; EXIF parsing is skipped for formats without EXIF (BMP/GIF and similar still show dimensions, format and size).
 - Performance and memory use vary with image formats, storage devices, network shares and available GPU memory.
 
 ## Keyboard shortcuts
 
 - Left / Right: previous / next image
 - Space: next image
+- I: show / hide the image information (EXIF) panel
 - B: show / hide the directory sidebar
 - T: toggle light / dark theme
 - F: toggle fullscreen
@@ -114,7 +118,8 @@ Vendored dependencies: `third-party/zed` contains only the 13 crates needed by `
 
 - `src/main.rs`: entry point, CLI flags (`--smoke-test`, `--version`), shared state types, constants
 - `src/app.rs`: viewer state machine (loading, cache, prefetch, directory-tree subscriptions)
-- `src/actions.rs`, `roi.rs`, `input.rs`: navigation/zoom/fullscreen/theme/slideshow actions, ROI scheduling, file/mouse/drag/tree input
+- `src/actions.rs`, `roi.rs`, `input.rs`, `info.rs`: navigation/zoom/fullscreen/theme/slideshow actions, ROI scheduling, file/mouse/drag/tree input, image info panel
+- `src/metadata.rs`, `src/natural.rs` (library): lazy EXIF reading and the shared natural-order comparator
 - `src/decode.rs`: unified decode entry, image-crate fallback, archive decode gate
 - `src/view.rs` / `sidebar.rs`: GPUI render implementation and sidebar rendering
 - `src/icons.rs` / `vpath.rs`: embedded SVG/logo rasterizers and archive virtual-path helpers

@@ -8,6 +8,8 @@ pub mod archive;
 pub mod dirtree;
 pub mod limits;
 pub mod logging;
+pub mod metadata;
+pub mod natural;
 pub mod scheduler;
 pub mod task;
 pub mod viewport;

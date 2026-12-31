@@ -106,7 +106,9 @@ impl ImageViewer {
 
     /// 在 images 里定位路径：列表恒有序（insert_images_sorted 保证），二分 O(log N)
     pub(crate) fn find_image_index(&self, path: &Path) -> Option<usize> {
-        let i = self.images.partition_point(|p| p.as_ref() < path);
+        let i = self
+            .images
+            .partition_point(|p| natural_path_cmp(p.as_ref(), path).is_lt());
         if i < self.images.len() && self.images[i].as_ref() == path {
             Some(i)
         } else {

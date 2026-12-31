@@ -11,6 +11,8 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use crate::natural::{natural_cmp, natural_path_cmp};
+
 struct DirNode {
     /// Retained arena slot keeps outstanding async node IDs stable.
     alive: bool,
@@ -111,9 +113,9 @@ impl DirTree {
         self.by_path.insert(self.nodes[id].path.clone(), id);
         if let Some(p) = parent_id {
             let key = &self.nodes[id].name_lower;
-            let pos = self.nodes[p]
-                .children
-                .partition_point(|&c| self.nodes[c].name_lower.as_ref() < key.as_ref());
+            let pos = self.nodes[p].children.partition_point(|&c| {
+                natural_cmp(self.nodes[c].name_lower.as_ref(), key.as_ref()).is_lt()
+            });
             self.nodes[p].children.insert(pos, id);
         }
         self.dirty = true;
@@ -137,7 +139,7 @@ impl DirTree {
             if let Some(parent) = p.parent() {
                 let e = groups.entry(parent).or_insert((0, p));
                 e.0 += 1;
-                if p < e.1 {
+                if natural_path_cmp(p, e.1).is_lt() {
                     e.1 = p;
                 }
             }
@@ -157,7 +159,7 @@ impl DirTree {
                 if node
                     .first_image
                     .as_ref()
-                    .is_none_or(|f| first.as_ref() < f.as_ref())
+                    .is_none_or(|f| natural_path_cmp(first.as_ref(), f.as_ref()).is_lt())
                 {
                     node.first_image = Some(first.clone());
                 }
@@ -193,7 +195,8 @@ impl DirTree {
             let path = self.nodes[c].path.clone();
             // images 全量有序：二分定位到前缀起点后顺序扫描，命中即停。
             // 原实现对每个祖先线性 find，几十万张图 × 深度 = 百万级 starts_with。
-            let start = images.partition_point(|p| p.as_ref() < path.as_ref());
+            let start =
+                images.partition_point(|p| natural_path_cmp(p.as_ref(), path.as_ref()).is_lt());
             // 后代在有序列表里连续：起点不是本目录后代 ⇒ 整支为空，无需线性扫描。
             // 直接克隆调用方的 Arc：每条祖先链零路径分配。
             self.nodes[c].first_image = images.get(start).filter(|p| p.starts_with(&path)).cloned();
@@ -503,7 +506,7 @@ mod tests {
 
     fn imgs(list: &[&[&str]]) -> Vec<Arc<Path>> {
         let mut v: Vec<Arc<Path>> = list.iter().map(|s| Arc::from(p(s))).collect();
-        v.sort();
+        v.sort_by(|a, b| natural_path_cmp(a.as_ref(), b.as_ref()));
         v
     }
 

@@ -22,6 +22,8 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::thread;
 use std::time::Duration;
 
+use turboview::natural::natural_path_cmp;
+
 const FILE_ATTRIBUTE_DIRECTORY: u32 = 0x10;
 const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
 const FIND_FIRST_EX_LARGE_FETCH: u32 = 0x2;
@@ -354,12 +356,8 @@ pub fn scan_one_level(dir: &Path, exts: &[&str], arc_exts: &[&str]) -> DirLevel 
     }
     unsafe { FindClose(handle) };
 
-    out.subdirs.sort_by(|a, b| {
-        a.file_name()
-            .map(|n| n.to_string_lossy().to_lowercase())
-            .cmp(&b.file_name().map(|n| n.to_string_lossy().to_lowercase()))
-    });
-    out.images.sort_unstable();
-    out.archives.sort_unstable();
+    out.subdirs.sort_by(|a, b| natural_path_cmp(a, b));
+    out.images.sort_unstable_by(|a, b| natural_path_cmp(a, b));
+    out.archives.sort_unstable_by(|a, b| natural_path_cmp(a, b));
     out
 }

@@ -12,6 +12,8 @@ use std::fs::File;
 use std::io::Read;
 use std::path::Path;
 
+use crate::natural::natural_cmp;
+
 /// 支持的图片扩展名（目录扫描与压缩包条目过滤共用）
 pub const IMAGE_EXTENSIONS: &[&str] = &[
     "jpg", "jpeg", "png", "bmp", "gif", "webp", "tif", "tiff", "ico", "tga", "pnm", "ppm", "pgm",
@@ -100,7 +102,7 @@ pub fn list_images(archive: &Path) -> Result<Vec<String>> {
         Format::SevenZ => list_7z(archive)?,
         Format::Rar => list_rar(archive)?,
     };
-    names.sort_unstable();
+    names.sort_unstable_by(|a, b| natural_cmp(a, b).then_with(|| a.cmp(b)));
     names.dedup();
     if names.len() > MAX_IMAGE_ENTRIES {
         names.truncate(MAX_IMAGE_ENTRIES);
@@ -389,6 +391,8 @@ mod tests {
         let path = write_zip(&[
             ("b.JPG", b"b"),
             ("a.png", b"a"),
+            ("page10.png", b"10"),
+            ("page2.png", b"2"),
             ("note.txt", b"x"),
             ("../evil.jpg", b"e"),
             ("/abs.gif", b"g"),
@@ -397,7 +401,10 @@ mod tests {
         ]);
         let names = list_images(&path).expect("list zip images");
         let _ = std::fs::remove_file(&path);
-        assert_eq!(names, vec!["a.png", "b.JPG", "dir/c.webp"]);
+        assert_eq!(
+            names,
+            vec!["a.png", "b.JPG", "dir/c.webp", "page2.png", "page10.png"]
+        );
     }
 
     #[test]

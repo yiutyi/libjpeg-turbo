@@ -77,6 +77,10 @@ jobs:
         working-directory: turboview
         run: cargo fmt --check
 
+      - name: Guard unsafe boundaries
+        shell: bash
+        run: bash turboview/scripts/check-unsafe-boundaries.sh
+
       - name: Clippy
         working-directory: turboview
         run: cargo clippy --all-targets --target x86_64-pc-windows-msvc -- -D warnings

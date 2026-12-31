@@ -99,6 +99,10 @@ impl ImageViewer {
             animation_load_gen: 0,
             animation_play_gen: 0,
             animation_target: None,
+            info_visible: false,
+            info_loading: false,
+            info_state: None,
+            info_gen: 0,
             watch: None,
             watch_tx: watch_tx.clone(),
             watch_rx,
@@ -128,6 +132,7 @@ impl ImageViewer {
                     make_mono_icon(ICON_ORIGINAL, 20, 0x64748B),
                     make_mono_icon(ICON_FULLSCREEN, 20, 0x64748B),
                     make_mono_icon(ICON_DELETE, 20, 0x64748B),
+                    make_mono_icon(ICON_INFO, 20, 0x64748B),
                 ],
                 [
                     make_mono_icon(ICON_ARCHIVE, 20, 0xAAB4C3),
@@ -136,6 +141,7 @@ impl ImageViewer {
                     make_mono_icon(ICON_ORIGINAL, 20, 0xAAB4C3),
                     make_mono_icon(ICON_FULLSCREEN, 20, 0xAAB4C3),
                     make_mono_icon(ICON_DELETE, 20, 0xAAB4C3),
+                    make_mono_icon(ICON_INFO, 20, 0xAAB4C3),
                 ],
             ],
             about_visible: false,
@@ -225,6 +231,9 @@ impl ImageViewer {
         self.update_watch();
         self.reveal_current_dir();
         let path = self.images[self.index].to_path_buf();
+        if self.info_visible {
+            self.load_current_info(cx);
+        }
 
         // Navigation is a priority boundary: keep work for the newly selected
         // image, cancel obsolete decodes, and discard stale queued prefetches.
@@ -238,7 +247,7 @@ impl ImageViewer {
             let idx_now = self.index;
             let imgs = &self.images;
             self.prefetch_queue.retain_pending(|p| {
-                let i = imgs.partition_point(|x| x.as_ref() < p.as_path());
+                let i = imgs.partition_point(|x| natural_path_cmp(x.as_ref(), p.as_path()).is_lt());
                 i < imgs.len() && imgs[i].as_ref() == p.as_path() && i.abs_diff(idx_now) <= 3
             });
         }
@@ -1003,7 +1012,7 @@ impl ImageViewer {
         // images 始终按路径有序（insert_level_sorted / find_image_index 都依赖这一点）。
         // 用二分替代逐项线性 position：几十万张图时每次翻页少做 O(N) 全表比较。
         self.prefetch_queue.retain_pending(|p| {
-            let i = imgs.partition_point(|x| x.as_ref() < p.as_path());
+            let i = imgs.partition_point(|x| natural_path_cmp(x.as_ref(), p.as_path()).is_lt());
             i < imgs.len() && imgs[i].as_ref() == p.as_path() && i.abs_diff(idx_now) <= 3
         });
         let deltas = viewport::prefetch_offsets(slow_source);
@@ -1093,6 +1102,10 @@ impl ImageViewer {
         self.archive_failed.clear();
         self.archive_counts.clear();
         self.stop_animation();
+        self.info_visible = false;
+        self.info_loading = false;
+        self.info_state = None;
+        self.info_gen += 1;
         if let Some((_, w)) = self.watch.take() {
             w.stop();
         }
@@ -1194,14 +1207,14 @@ impl ImageViewer {
             return;
         }
         let mut batch = batch;
-        batch.sort_unstable();
+        batch.sort_unstable_by(|a, b| natural_path_cmp(a, b));
         let cur = self.current_path().map(Path::to_path_buf); // 合并会移动元素，先记下当前图
         let lo = self
             .images
-            .partition_point(|p| p.as_ref() < batch[0].as_path());
-        let hi = self
-            .images
-            .partition_point(|p| p.as_ref() <= batch[batch.len() - 1].as_path());
+            .partition_point(|p| natural_path_cmp(p.as_ref(), batch[0].as_path()).is_lt());
+        let hi = self.images.partition_point(|p| {
+            natural_path_cmp(p.as_ref(), batch[batch.len() - 1].as_path()).is_le()
+        });
         let keep: HashSet<&PathBuf> = batch.iter().collect();
         let preserved: Vec<PathBuf> = self.images[lo..hi]
             .iter()
@@ -1209,7 +1222,7 @@ impl ImageViewer {
             .map(|p| p.to_path_buf())
             .collect();
         batch.extend(preserved);
-        batch.sort_unstable();
+        batch.sort_unstable_by(|a, b| natural_path_cmp(a, b));
         self.images
             .splice(lo..hi, batch.into_iter().map(Arc::<Path>::from));
         if let Some(c) = cur {

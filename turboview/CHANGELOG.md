@@ -1,6 +1,12 @@
 # Changelog
 
-## Unreleased
+## 0.3.0
+
+- Natural sort: files, archive entries and sidebar folders now order numeric runs by value (`img2.jpg` before `img10.jpg`, `page2` before `page10`), case-insensitively with a deterministic tie-breaker. Sorting, binary-search lookup, prefetch retention and directory-tree subtree lookup all share the same component-wise comparator (`natural::natural_path_cmp`), so directory subtrees stay contiguous.
+- Image info panel: press `I` or click the new status-bar info button to open a floating panel with file name, pixel dimensions, format, file size and EXIF fields (camera, lens, focal length, aperture, shutter, ISO, capture time, software, artist, description). EXIF is read lazily on a background thread when the panel is opened or the image changes, with generation/path guards against stale results; it works for files inside ZIP/7z/RAR archives too. No metadata parsing runs on the startup path.
+- Release profile: added `strip = "symbols"` and `panic = "abort"` to reduce the portable executable size.
+- CI: added `scripts/check-unsafe-boundaries.sh`, which fails the Windows workflow if `unsafe` appears outside the approved platform/FFI files (`win32.rs`, `wic.rs`, `turbo.rs`, `webp_native.rs`, `scanner.rs`, `archive.rs`, `task.rs`).
+- Tests: added natural-order, component-wise path ordering, EXIF metadata parsing/formatting, and byte-formatting unit tests (54 library tests on the host).
 
 - Diagnostics: added the self-driving `--bench --bench-fixtures <dir> [--bench-out <file>]` mode. It measures startup stages, first-frame-to-first-image latency, next/previous navigation p50/p95, large-image decode wall time (JPEG/PNG/WebP/TIFF/BMP), single-directory scanning, and archive listing, writing a JSON report. Added `scripts/bench_fixtures.py` (Pillow) to generate deterministic fixtures and a `benchmark` GitHub Actions job that runs after the Windows build and publishes `TurboView-benchmark` plus a job summary.
 

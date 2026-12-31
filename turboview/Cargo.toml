@@ -1,6 +1,6 @@
 [package]
 name = "turboview"
-version = "0.2.10"
+version = "0.3.0"
 edition = "2024"
 description = "TurboView - 史上最快图片浏览器 (Rust + GPUI + libjpeg-turbo SIMD)"
 
@@ -27,6 +27,8 @@ image = { version = "0.25", default-features = false, features = [
     "tga",
 ] }
 libdeflater = "1.26.1"
+# EXIF 元数据读取（图片信息面板，按需调用，不影响启动路径）
+kamadak-exif = "0.6"
 # 压缩包图片浏览：ZIP（随机访问+按需解压）、7z（纯 Rust LZMA 家族）、RAR（内置官方 UnRAR C++ 源码）
 zip = { version = "9", default-features = false, features = [
     "deflate",
@@ -66,6 +68,8 @@ codegen-units = 256
 opt-level = 3
 lto = "thin"
 codegen-units = 1
+strip = "symbols"
+panic = "abort"
 
 # gpui has two optional git dependencies (scap, proptest) that cargo must
 # resolve even when the features are off. github.com is unreachable on some

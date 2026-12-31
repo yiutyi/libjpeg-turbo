@@ -384,6 +384,43 @@ impl Render for ImageViewer {
                 )
                 .into_any_element(),
         );
+        // 图片信息按钮：打开尺寸 / EXIF 信息面板（I 键）。
+        badges.push(
+            div()
+                .id("toggle-info")
+                .h(px(22.0))
+                .flex()
+                .flex_row()
+                .items_center()
+                .justify_center()
+                .gap(px(4.0))
+                .px_1()
+                .text_xs()
+                .rounded_sm()
+                .bg(if self.info_visible {
+                    colors.selected
+                } else {
+                    colors.container
+                })
+                .cursor_pointer()
+                .hover(|s| s.opacity(0.85))
+                .child(
+                    img(ImageSource::Render(
+                        self.status_icons[self.dark_mode as usize][6].clone(),
+                    ))
+                    .w(px(15.0))
+                    .h(px(15.0))
+                    .flex_shrink_0(),
+                )
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|this, _: &MouseDownEvent, _w, cx| {
+                        this.toggle_info(cx);
+                    }),
+                )
+                .into_any_element(),
+        );
+
         // 全屏按钮：与 F 快捷键共用同一状态，ESC 也可退出。
         badges.push(
             div()
@@ -604,6 +641,156 @@ impl Render for ImageViewer {
             None
         };
 
+        // ---------- 图片信息浮层（I 键 / 状态栏 i 图标） ----------
+        let info_layer = if self.info_visible && self.chrome_ready {
+            let mut rows: Vec<(String, String)> = Vec::new();
+            if let Some(path) = self.current_path() {
+                rows.push(("文件".into(), display_name(path)));
+                let dims = self
+                    .info_state
+                    .as_ref()
+                    .and_then(
+                        |s| match (s.metadata.pixel_width, s.metadata.pixel_height) {
+                            (Some(w), Some(h)) if w > 0 && h > 0 => Some((w, h)),
+                            _ => None,
+                        },
+                    )
+                    .or_else(|| {
+                        self.current
+                            .as_ref()
+                            .map(|c| turbo::oriented_dims(c.orientation, c.src_width, c.src_height))
+                    });
+                rows.push((
+                    "尺寸".into(),
+                    dims.map(|(w, h)| format!("{w} × {h}"))
+                        .unwrap_or_else(|| "—".into()),
+                ));
+                let fmt = path
+                    .extension()
+                    .and_then(|e| e.to_str())
+                    .map(|e| e.to_ascii_uppercase())
+                    .unwrap_or_else(|| "—".into());
+                rows.push(("格式".into(), fmt));
+                let size = self
+                    .info_state
+                    .as_ref()
+                    .and_then(|s| s.metadata.file_size)
+                    .map(turboview::metadata::fmt_bytes)
+                    .unwrap_or_else(|| {
+                        if self.info_loading {
+                            "读取中…".into()
+                        } else {
+                            "—".into()
+                        }
+                    });
+                rows.push(("大小".into(), size));
+                if let Some(info) = self.info_state.as_ref() {
+                    for (label, value) in info.metadata.fields.iter().take(10) {
+                        rows.push((label.clone(), value.clone()));
+                    }
+                }
+            } else {
+                rows.push(("提示".into(), "当前没有可查看的图片".into()));
+            }
+
+            let status_line = if self
+                .info_state
+                .as_ref()
+                .is_some_and(|s| s.metadata.has_exif)
+                || self
+                    .info_state
+                    .as_ref()
+                    .is_some_and(|s| !s.metadata.fields.is_empty())
+            {
+                None
+            } else if self.info_loading {
+                Some("正在读取 EXIF…")
+            } else {
+                Some("此图片没有 EXIF 拍摄信息")
+            };
+
+            let top_px = if self.fullscreen { 58.0 } else { 14.0 };
+            Some(
+                div()
+                    .id("info-panel")
+                    .absolute()
+                    .top(px(top_px))
+                    .right(px(14.0))
+                    .w(px(320.0))
+                    .max_h(viewport.height - px(76.0))
+                    .overflow_hidden()
+                    .flex()
+                    .flex_col()
+                    .gap(px(8.0))
+                    .px_3()
+                    .py_3()
+                    .rounded_md()
+                    .bg(colors.container)
+                    .border_1()
+                    .border_color(colors.border)
+                    .text_color(colors.text)
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|_, _: &MouseDownEvent, _w, _cx| {
+                            // 点面板本体不穿透到图片区
+                        }),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .justify_between()
+                            .child(div().text_sm().child("图片信息"))
+                            .child(
+                                div()
+                                    .id("info-close")
+                                    .w(px(22.0))
+                                    .h(px(22.0))
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .rounded_sm()
+                                    .cursor_pointer()
+                                    .hover(|s| s.bg(colors.selected))
+                                    .child("×")
+                                    .on_mouse_down(
+                                        MouseButton::Left,
+                                        cx.listener(|this, _: &MouseDownEvent, _w, cx| {
+                                            this.toggle_info(cx);
+                                        }),
+                                    ),
+                            ),
+                    )
+                    .children(rows.into_iter().map(|(label, value)| {
+                        div()
+                            .flex()
+                            .flex_row()
+                            .items_start()
+                            .gap(px(8.0))
+                            .text_xs()
+                            .child(
+                                div()
+                                    .w(px(52.0))
+                                    .flex_shrink_0()
+                                    .text_color(colors.disabled)
+                                    .child(label),
+                            )
+                            .child(div().flex_1().min_w_0().child(value))
+                            .into_any_element()
+                    }))
+                    .children(status_line.map(|line| {
+                        div()
+                            .text_xs()
+                            .text_color(colors.disabled)
+                            .child(line)
+                            .into_any_element()
+                    })),
+            )
+        } else {
+            None
+        };
+
         // ---------- About 浮层 ----------
         let about_layer = if self.about_visible {
             Some(
@@ -727,6 +914,7 @@ impl Render for ImageViewer {
             .on_action(cx.listener(Self::on_toggle_fast))
             .on_action(cx.listener(Self::on_toggle_sidebar))
             .on_action(cx.listener(Self::on_toggle_animation))
+            .on_action(cx.listener(Self::on_toggle_info))
             .on_action(cx.listener(Self::on_toggle_theme))
             .on_action(cx.listener(Self::on_refresh_tree))
             .on_action(cx.listener(Self::on_toggle_fullscreen))
@@ -753,6 +941,7 @@ impl Render for ImageViewer {
             )
             .child(status_bar)
             .children(close_btn)
+            .children(info_layer)
             .children(about_layer)
     }
 }
