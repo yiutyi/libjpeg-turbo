@@ -523,6 +523,15 @@ mod tests {
         assert_eq!(t.first_image(root).unwrap().as_ref(), images[0].as_ref());
     }
 
+    #[test]
+    fn sibling_folders_use_natural_order() {
+        let mut t = DirTree::new();
+        let root = t.ensure_dir(&p(&["root"]));
+        let f2 = t.ensure_dir(&p(&["root", "folder2"]));
+        let f10 = t.ensure_dir(&p(&["root", "folder10"]));
+        assert_eq!(&t.nodes[root].children, &vec![f2, f10]);
+    }
+
     /// 面包屑祖先链按根 → 叶顺序返回，并暴露父节点与显示名。
     #[test]
     fn ancestors_walk_from_root_to_node() {

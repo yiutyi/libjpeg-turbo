@@ -647,18 +647,16 @@ impl Render for ImageViewer {
             if let Some(path) = self.current_path() {
                 rows.push(("文件".into(), display_name(path)));
                 let dims = self
-                    .info_state
+                    .current
                     .as_ref()
-                    .and_then(
-                        |s| match (s.metadata.pixel_width, s.metadata.pixel_height) {
-                            (Some(w), Some(h)) if w > 0 && h > 0 => Some((w, h)),
-                            _ => None,
-                        },
-                    )
+                    .map(|c| turbo::oriented_dims(c.orientation, c.src_width, c.src_height))
                     .or_else(|| {
-                        self.current
-                            .as_ref()
-                            .map(|c| turbo::oriented_dims(c.orientation, c.src_width, c.src_height))
+                        self.info_state.as_ref().and_then(|s| {
+                            match (s.metadata.pixel_width, s.metadata.pixel_height) {
+                                (Some(w), Some(h)) if w > 0 && h > 0 => Some((w, h)),
+                                _ => None,
+                            }
+                        })
                     });
                 rows.push((
                     "尺寸".into(),
