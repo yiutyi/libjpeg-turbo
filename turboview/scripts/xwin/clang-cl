@@ -19,6 +19,16 @@ for arg in "$@"; do
         *blake2s.cpp|*rs16.cpp)
             extra="-Xclang -target-feature -Xclang +ssse3"
             ;;
+        # libwebp defines WEBP_MSC_SSE41/AVX2 whenever _MSC_VER && _M_X64 is set.
+        # Native MSVC accepts those intrinsics without /arch, but clang enforces
+        # per-function target features. Enable them only on the SIMD-specific
+        # translation units; libwebp dispatches to them after a CPUID check.
+        */libwebp-sys-*/vendor/src/dsp/*sse41.c|*/libwebp-sys-*/vendor/sharpyuv/*sse41.c)
+            extra="-Xclang -target-feature -Xclang +sse4.1"
+            ;;
+        */libwebp-sys-*/vendor/src/dsp/*avx2.c|*/libwebp-sys-*/vendor/sharpyuv/*avx2.c)
+            extra="-Xclang -target-feature -Xclang +sse4.1 -Xclang -target-feature -Xclang +avx2"
+            ;;
     esac
 done
 
